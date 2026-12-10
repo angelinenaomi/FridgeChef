@@ -58,6 +58,19 @@ hr { border-color: var(--line); }
   background: var(--green-dark) !important; border-color: var(--green-dark) !important;
   color: #fff !important; transform: translateY(-1px);
 }
+/* Keep every label inside dark-green buttons readable across Streamlit themes. */
+.stButton > button, .stButton > button *,
+.stDownloadButton > button, .stDownloadButton > button *,
+.stFormSubmitButton > button, .stFormSubmitButton > button * {
+  color: #FFFFFF !important;
+  -webkit-text-fill-color: #FFFFFF !important;
+  opacity: 1 !important;
+}
+.stButton > button:disabled, .stDownloadButton > button:disabled,
+.stFormSubmitButton > button:disabled {
+  color: #F4F7F0 !important;
+  -webkit-text-fill-color: #F4F7F0 !important;
+}
 .stTextInput input, .stTextArea textarea, .stSelectbox div[data-baseweb="select"],
 .stNumberInput input { border-radius: 10px !important; }
 [data-testid="stFileUploader"], [data-testid="stCameraInput"] {
@@ -170,6 +183,35 @@ def ask_ai(prompt, image_data_url=None, output_schema=None):
         return None, str(exc)
 
 
+
+def generate_dish_image(recipe):
+    """Generate an illustrative food photo for one recipe using the OpenAI Images API."""
+    client = get_client()
+    if client is None:
+        return None, "Tambahkan OPENAI_API_KEY di Streamlit Secrets untuk membuat gambar masakan."
+    prompt = (
+        "Create a realistic editorial food photograph of the finished dish: "
+        + recipe["title"] + ". "
+        + recipe["description"] + " Main ingredients: "
+        + ", ".join(recipe["ingredients"][:10]) + ". "
+        "Show one appetizing serving on a simple ceramic plate or bowl, natural window light, "
+        "clean warm kitchen styling, sage-green and cream accents, close-up three-quarter angle. "
+        "The result should look like a real home-cooked meal that a student could prepare. "
+        "No people, no hands, no text, no labels, no watermark, no collage."
+    )
+    try:
+        response = client.images.generate(
+            model=os.getenv("OPENAI_IMAGE_MODEL", "gpt-image-1-mini"),
+            prompt=prompt,
+            size="1024x1024",
+            n=1,
+        )
+        image_bytes = base64.b64decode(response.data[0].b64_json)
+        return image_bytes, None
+    except Exception as exc:
+        return None, str(exc)
+
+
 def ingredient_schema():
     return {
         "name": "fridge_ingredients",
@@ -247,6 +289,7 @@ for state_key, default in {
     "recipes": [],
     "shopping_list": [],
     "expiry_dates": {},
+    "recipe_images": {},
 }.items():
     if state_key not in st.session_state:
         st.session_state[state_key] = default
@@ -349,11 +392,6 @@ if page == "Fridge Scanner":
 elif page == "My Inventory":
     page_header("STEP 02 · ORGANIZE", "My inventory", "Keep track of what is already in your kitchen and note which ingredients should be used soon.")
     count = len(st.session_state.inventory)
-    tracked = len(st.session_state.expiry_dates)
-    m1, m2, m3 = st.columns(3)
-    m1.metric("Ingredients saved", count)
-    m2.metric("Expiry dates added", tracked)
-    m3.metric("Recipes created", len(st.session_state.recipes))
 
     with st.container(border=True):
         st.markdown('<div class="section-kicker">KITCHEN INVENTORY</div><div class="section-heading">Your ingredients</div><div class="section-copy">Edit the list below. Keep one ingredient per line.</div>', unsafe_allow_html=True)
@@ -367,7 +405,12 @@ elif page == "My Inventory":
         save_col, clear_col = st.columns([1, 1])
         with save_col:
             if st.button("Save changes", use_container_width=True):
-                st.session_state.inventory = [item.strip() for item in inventory_text.splitlines() if item.strip()]
+                new_inventory = [item.strip() for item in inventory_text.splitlines() if item.strip()]
+                st.session_state.inventory = new_inventory
+                st.session_state.expiry_dates = {
+                    item: entry for item, entry in st.session_state.expiry_dates.items()
+                    if item in new_inventory
+                }
                 st.success("Inventory updated.")
         with clear_col:
             if st.button("Clear inventory", use_container_width=True):
@@ -377,17 +420,86 @@ elif page == "My Inventory":
 
     st.markdown('<div style="height:8px"></div>', unsafe_allow_html=True)
     with st.container(border=True):
-        st.markdown('<div class="section-kicker">FRESHNESS TRACKER</div><div class="section-heading">Use these ingredients soon</div><div class="section-copy">Enter expiry dates yourself. A photo cannot reliably tell whether food is fresh or safe to eat.</div>', unsafe_allow_html=True)
+        st.markdown('<div class="section-kicker">FRESHNESS TRACKER</div><div class="section-heading">Expiration overview</div><div class="section-copy">Add the date printed on each package. Use-by dates are food-safety dates; best-before dates are generally about quality.</div>', unsafe_allow_html=True)
         if not st.session_state.inventory:
             st.info("Your inventory is empty. Scan or add ingredients first.")
         else:
+            today = date.today()
             for index, item in enumerate(st.session_state.inventory):
-                item_col, date_col = st.columns([1.5, 1])
+                stored = st.session_state.expiry_dates.get(item, {})
+                if isinstance(stored, date):
+                    stored = {"date": stored, "type": "Use by"}
+                stored_date = stored.get("date") if isinstance(stored, dict) else None
+                stored_type = stored.get("type", "Use by") if isinstance(stored, dict) else "Use by"
+
+                item_col, date_col, type_col = st.columns([1.2, 1, 1])
                 item_col.markdown(f"**{item}**")
-                key = f"expiry_{index}"
-                default_value = st.session_state.expiry_dates.get(item, date.today())
-                picked = date_col.date_input("Use by", value=default_value, key=key, label_visibility="collapsed")
-                st.session_state.expiry_dates[item] = picked
+                picked = date_col.date_input(
+                    "Date on package",
+                    value=stored_date,
+                    key=f"expiry_date_{index}",
+                    format="DD MMM YYYY",
+                    label_visibility="collapsed",
+                )
+                selected_type = type_col.selectbox(
+                    "Date type",
+                    ["Use by", "Best before"],
+                    index=0 if stored_type == "Use by" else 1,
+                    key=f"expiry_type_{index}",
+                    label_visibility="collapsed",
+                )
+                if picked:
+                    st.session_state.expiry_dates[item] = {"date": picked, "type": selected_type}
+                else:
+                    st.session_state.expiry_dates.pop(item, None)
+
+            expiring_soon = []
+            past_use_by = []
+            past_best_before = []
+            for item in st.session_state.inventory:
+                entry = st.session_state.expiry_dates.get(item)
+                if not isinstance(entry, dict) or not entry.get("date"):
+                    continue
+                days_left = (entry["date"] - today).days
+                if days_left < 0:
+                    if entry.get("type") == "Use by":
+                        past_use_by.append((item, entry["date"]))
+                    else:
+                        past_best_before.append((item, entry["date"]))
+                elif days_left <= 3:
+                    expiring_soon.append((item, entry["date"], days_left, entry.get("type", "Use by")))
+
+            st.divider()
+            metric1, metric2, metric3 = st.columns(3)
+            metric1.metric("Expiring within 3 days", len(expiring_soon))
+            metric2.metric("Past use-by · discard", len(past_use_by))
+            metric3.metric("Past best-before", len(past_best_before))
+
+            if past_use_by:
+                st.error(
+                    "**Discard / do not eat:** these ingredients are past their use-by date. "
+                    + ", ".join(f"{item} ({expiry.strftime('%d %b %Y')})" for item, expiry in past_use_by)
+                )
+            if expiring_soon:
+                st.warning(
+                    "**Use soon:** "
+                    + ", ".join(
+                        f"{item} (today)" if days == 0 else f"{item} ({days} day(s) left)"
+                        for item, expiry, days, kind in expiring_soon
+                    )
+                )
+            if past_best_before:
+                st.info(
+                    "**Best-before date passed:** "
+                    + ", ".join(f"{item} ({expiry.strftime('%d %b %Y')})" for item, expiry in past_best_before)
+                    + ". This date is about quality, not automatically a reason to throw food away; check the package guidance and signs of spoilage."
+                )
+            if not (expiring_soon or past_use_by or past_best_before):
+                st.success("No entered dates are due soon or past their date.")
+            st.markdown(
+                '<div class="muted-note">The tracker only uses dates you enter. It cannot judge freshness, storage history, or whether food is safe. Follow the package instructions.</div>',
+                unsafe_allow_html=True,
+            )
 
 
 elif page == "Recipe Generator":
@@ -456,15 +568,46 @@ values as estimates, not verified database values. Do not assume ingredient fres
         st.markdown('<div style="height:12px"></div><div class="section-kicker">MADE FOR YOUR KITCHEN</div><div class="section-heading">Your recipe suggestions</div>', unsafe_allow_html=True)
         for index, recipe in enumerate(st.session_state.recipes):
             total_time = recipe["prep_minutes"] + recipe["cook_minutes"]
+            image_key = recipe["title"]
             with st.expander(
                 f"{index + 1}.  {recipe['title']}     ·     {total_time} min     ·     {recipe['difficulty']}",
                 expanded=(index == 0),
             ):
-                st.write(recipe["description"])
-                tags_col1, tags_col2, tags_col3 = st.columns(3)
-                tags_col1.markdown(f'<span class="recipe-label">⏱ {total_time} min</span>', unsafe_allow_html=True)
-                tags_col2.markdown(f'<span class="recipe-label">♨ {recipe["difficulty"]}</span>', unsafe_allow_html=True)
-                tags_col3.markdown(f'<span class="recipe-label">🍽 {servings if "servings" in locals() else 2} servings</span>', unsafe_allow_html=True)
+                image_col, overview_col = st.columns([1, 1.15], gap="large")
+                with image_col:
+                    if image_key in st.session_state.recipe_images:
+                        st.image(
+                            st.session_state.recipe_images[image_key],
+                            caption=f"Illustrative dish preview · {recipe['title']}",
+                            use_container_width=True,
+                        )
+                    else:
+                        st.markdown(
+                            '<div class="feature-tile" style="min-height:220px;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;">'
+                            '<div style="font-size:54px;">🍽️</div>'
+                            '<div class="tile-title">See how your dish could look</div>'
+                            '<div class="tile-copy">Create an illustrative food photo for this recipe.</div></div>',
+                            unsafe_allow_html=True,
+                        )
+                        if st.button("Generate dish photo", key=f"recipe_image_{index}", use_container_width=True):
+                            with st.spinner("Creating a dish photo..."):
+                                image_bytes, image_error = generate_dish_image(recipe)
+                            if image_error:
+                                st.error("Could not generate the image: " + image_error)
+                            else:
+                                st.session_state.recipe_images[image_key] = image_bytes
+                                st.rerun()
+                with overview_col:
+                    st.write(recipe["description"])
+                    tags_col1, tags_col2 = st.columns(2)
+                    tags_col1.markdown(f'<span class="recipe-label">⏱ {total_time} min</span>', unsafe_allow_html=True)
+                    tags_col2.markdown(f'<span class="recipe-label">♨ {recipe["difficulty"]}</span>', unsafe_allow_html=True)
+                    st.markdown("**What you will make**")
+                    st.write(recipe["title"])
+                    st.markdown("**Preparation**")
+                    st.write(f"{recipe['prep_minutes']} min prep · {recipe['cook_minutes']} min cooking")
+
+                st.divider()
                 ingredients_col, steps_col = st.columns([0.9, 1.1])
                 with ingredients_col:
                     st.markdown("**What you need**")
@@ -492,7 +635,6 @@ values as estimates, not verified database values. Do not assume ingredient fres
                             dict.fromkeys(st.session_state.shopping_list + recipe["missing_ingredients"])
                         )
                         st.success("Missing ingredients added to your shopping list.")
-
 
 elif page == "Shopping List":
     page_header("STEP 04 · SHOP WITH PURPOSE", "Your shopping list", "Only add what you need. Your list brings together missing ingredients from the recipes you want to make.")
