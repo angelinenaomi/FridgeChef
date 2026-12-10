@@ -158,7 +158,7 @@ def to_data_url(uploaded_image):
 def ask_ai(prompt, image_data_url=None, output_schema=None):
     client = get_client()
     if client is None:
-        return None, "Tambahkan OPENAI_API_KEY di Streamlit Secrets untuk mengaktifkan fitur AI."
+        return None, "Add OPENAI_API_KEY to Streamlit Secrets to enable AI features."
     content = [{"type": "input_text", "text": prompt}]
     if image_data_url:
         content.append({"type": "input_image", "image_url": image_data_url})
@@ -188,7 +188,7 @@ def generate_dish_image(recipe):
     """Generate an illustrative food photo for one recipe using the OpenAI Images API."""
     client = get_client()
     if client is None:
-        return None, "Tambahkan OPENAI_API_KEY di Streamlit Secrets untuk membuat gambar masakan."
+        return None, "Add OPENAI_API_KEY to Streamlit Secrets to generate recipe photos."
     prompt = (
         "Create a realistic editorial food photograph of the finished dish: "
         + recipe["title"] + ". "
@@ -436,13 +436,19 @@ def save_user_data(client, user_id):
     client.table("fridgechef_user_data").upsert(payload, on_conflict="user_id").execute()
 
 
-def activate_authenticated_user(client, auth_response):
+def username_to_auth_email(username):
+    # Supabase password auth uses an email identifier internally.
+    # The app exposes only usernames and uses a non-deliverable reserved domain.
+    return f"{username.lower()}@fridgechef.invalid"
+
+
+def activate_authenticated_user(client, auth_response, username):
     user = getattr(auth_response, "user", None)
     if user is None:
-        raise RuntimeError("Supabase tidak mengembalikan data pengguna setelah login.")
+        raise RuntimeError("Supabase did not return a user profile after sign-in.")
     st.session_state["supabase_client"] = client
     st.session_state["auth_user_id"] = str(user.id)
-    st.session_state["auth_email"] = user.email or ""
+    st.session_state["auth_username"] = username
     load_user_data(client, str(user.id))
     st.session_state["data_loaded"] = True
 
@@ -533,17 +539,17 @@ for state_key, default in {
         st.session_state[state_key] = default
 
 
-# ---------- Sign-in gate ----------
+# ---------- Username and password sign-in ----------
 if not st.session_state.get("auth_user_id"):
     st.markdown(
         '<div class="hero-panel"><div class="hero-kicker">WELCOME TO FRIDGECHEF</div>'
         '<div class="hero-title">Your kitchen,<br>saved in one place.</div>'
-        '<div class="hero-copy">Create an account to keep your ingredients, expiry dates, recipes, and shopping lists for your next visit.</div></div>',
+        '<div class="hero-copy">Create a username and password to keep your ingredients, expiry dates, recipes, and shopping lists for your next visit.</div></div>',
         unsafe_allow_html=True,
     )
     supabase_url, supabase_key = supabase_config()
     if not supabase_url or not supabase_key:
-        st.error("Database belum dihubungkan. Tambahkan Supabase URL dan Publishable Key di Streamlit App Settings → Secrets.")
+        st.error("The database is not connected. Add your Supabase URL and Publishable Key in Streamlit App Settings → Secrets.")
         st.code(
             'SUPABASE_URL = "https://your-project.supabase.co"\n'
             'SUPABASE_PUBLISHABLE_KEY = "sb_publishable_your-key"',
@@ -554,12 +560,14 @@ if not st.session_state.get("auth_user_id"):
     try:
         auth_client = create_supabase_client()
     except Exception as exc:
-        st.error("Tidak bisa terhubung ke Supabase: " + str(exc))
+        st.error("Could not connect to Supabase: " + str(exc))
         st.stop()
 
     auth_mode = st.radio("Account", ["Log in", "Create account"], horizontal=True)
+    if auth_mode == "Create account":
+        st.caption("No email address is required. Choose a unique username and keep your password somewhere safe.")
     with st.form("fridgechef_auth_form"):
-        email_input = st.text_input("Email", placeholder="you@example.com")
+        username_input = st.text_input("Username", placeholder="e.g. naomi_chef")
         password_input = st.text_input("Password", type="password", placeholder="At least 8 characters")
         confirm_password = ""
         if auth_mode == "Create account":
@@ -570,33 +578,50 @@ if not st.session_state.get("auth_user_id"):
         )
 
     if submitted_auth:
-        email_input = email_input.strip().lower()
-        if not email_input or not password_input:
-            st.warning("Masukkan email dan password.")
+        username = username_input.strip().lower()
+        valid_username = bool(re.fullmatch(r"[a-z0-9][a-z0-9_.-]{2,19}", username))
+        if not username or not password_input:
+            st.warning("Enter your username and password.")
+        elif not valid_username:
+            st.warning("Username must be 3–20 characters and use only letters, numbers, periods, underscores, or hyphens. It must start with a letter or number.")
         elif auth_mode == "Create account" and password_input != confirm_password:
-            st.warning("Password dan konfirmasi password belum sama.")
+            st.warning("The passwords do not match.")
         elif auth_mode == "Create account" and len(password_input) < 8:
-            st.warning("Gunakan password minimal 8 karakter.")
+            st.warning("Use a password with at least 8 characters.")
         else:
+            internal_login_id = username_to_auth_email(username)
             try:
                 if auth_mode == "Create account":
                     auth_response = auth_client.auth.sign_up(
-                        {"email": email_input, "password": password_input}
+                        {
+                            "email": internal_login_id,
+                            "password": password_input,
+                            "options": {"data": {"username": username}},
+                        }
                     )
                     if getattr(auth_response, "session", None):
-                        activate_authenticated_user(auth_client, auth_response)
-                        st.success("Account berhasil dibuat.")
+                        activate_authenticated_user(auth_client, auth_response, username)
+                        st.success("Your account has been created.")
                         st.rerun()
                     else:
-                        st.success("Account dibuat. Cek email untuk verifikasi, lalu kembali ke sini untuk login.")
+                        st.error(
+                            "Sign-up did not return a login session. In your Supabase Dashboard, "
+                            "open Authentication → Sign In / Providers → Email and turn OFF "
+                            "Confirm email. Username accounts do not have an inbox for verification."
+                        )
                 else:
                     auth_response = auth_client.auth.sign_in_with_password(
-                        {"email": email_input, "password": password_input}
+                        {"email": internal_login_id, "password": password_input}
                     )
-                    activate_authenticated_user(auth_client, auth_response)
+                    activate_authenticated_user(auth_client, auth_response, username)
                     st.rerun()
             except Exception as exc:
-                st.error("Login atau pendaftaran gagal: " + str(exc))
+                st.error("Sign-in or account creation failed: " + str(exc))
+
+    st.warning(
+        "Important: Username-only accounts do not have an email address for password recovery. "
+        "If you forget your password, the account cannot currently be recovered. Keep your password safe."
+    )
     st.stop()
 
 
@@ -659,7 +684,7 @@ with st.sidebar:
         except Exception:
             pass
         for key in [
-            "supabase_client", "auth_user_id", "auth_email", "data_loaded",
+            "supabase_client", "auth_user_id", "auth_username", "auth_email", "data_loaded",
             "inventory", "ingredient_meta", "expiry_dates", "recipes",
             "recipe_history", "shopping_list", "recipe_images",
         ]:
@@ -1132,8 +1157,8 @@ try:
     )
 except Exception as persistence_error:
     st.error(
-        "Perubahan belum berhasil disimpan ke database. "
-        "Coba refresh setelah koneksi pulih. Detail: " + str(persistence_error)
+        "Your changes could not be saved to the database. "
+        "Refresh after the connection is restored. Details: " + str(persistence_error)
     )
 
 st.markdown(
