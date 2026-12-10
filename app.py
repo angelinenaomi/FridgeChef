@@ -213,6 +213,135 @@ def generate_dish_image(recipe):
         return None, str(exc)
 
 
+
+def inventory_cleanup_schema():
+    return {
+        "name": "cleaned_inventory",
+        "schema": {
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "original_name": {"type": "string"},
+                            "corrected_name": {"type": "string"},
+                            "date_type": {"type": "string", "enum": ["Use by", "Best before"]},
+                            "confidence": {"type": "string", "enum": ["High", "Medium", "Low"]},
+                        },
+                        "required": ["original_name", "corrected_name", "date_type", "confidence"],
+                        "additionalProperties": False,
+                    },
+                }
+            },
+            "required": ["items"],
+            "additionalProperties": False,
+        },
+    }
+
+
+def fallback_date_type(item_name):
+    """Conservative offline recommendation when AI text correction is unavailable."""
+    name = item_name.lower()
+    perishable_terms = [
+        "chicken", "beef", "pork", "lamb", "turkey", "meat", "fish", "salmon",
+        "tuna", "shrimp", "prawn", "seafood", "crab", "raw", "minced meat",
+        "milk", "yogurt", "yoghurt", "cream", "fresh cheese", "tofu", "tempeh",
+        "cooked rice", "leftover", "ready meal", "salad", "deli",
+        "ayam", "sapi", "babi", "ikan", "udang", "daging", "susu", "tahu",
+    ]
+    return "Use by" if any(term in name for term in perishable_terms) else "Best before"
+
+
+def normalize_inventory_items(raw_items):
+    """Correct obvious ingredient typos and assign a suggested date-label category."""
+    inputs = [str(item).strip() for item in raw_items if str(item).strip()]
+    if not inputs:
+        return [], {}, {}, None
+
+    prompt = f"""
+Clean this kitchen inventory list. Return exactly one result for each input item, in the
+same order. Correct obvious spelling mistakes in food names (for example, 'tomatos' to
+'tomatoes', 'chiken' to 'chicken', 'spinich' to 'spinach'). Use a familiar, concise food
+name. Do not invent extra ingredients or change the food into a different ingredient.
+Preserve meaningful varieties and descriptors.
+
+For each corrected food, recommend one default date-label category:
+- Use by: typically highly perishable chilled foods that can become unsafe relatively quickly,
+  such as fresh raw meat, poultry, fish, seafood, and chilled ready-to-eat meals.
+- Best before: typically dry or shelf-stable foods, canned/jarred goods, grains, pasta,
+  flour, snacks, spices, oils, and other products where the date mainly describes quality.
+For fresh produce, bakery, dairy, frozen foods, or ambiguous items, use the most typical
+category for that food type and set confidence to Medium or Low when uncertain.
+
+This is only an inventory reminder recommendation. It is NOT a legal determination and
+must never override the exact date wording printed on the product package. Use the package
+label if it explicitly says something different.
+
+Input items:
+{json.dumps(inputs, ensure_ascii=False)}
+"""
+    result, error = ask_ai(prompt, output_schema=inventory_cleanup_schema())
+
+    # Offline fallback: preserve original entries and mark date category as a low-confidence hint.
+    if error or not result:
+        corrections = {
+            "tomatos": "Tomatoes",
+            "chiken": "Chicken",
+            "spinich": "Spinach",
+            "brocolli": "Broccoli",
+            "strawbery": "Strawberry",
+            "potatos": "Potatoes",
+            "lettus": "Lettuce",
+            "cucmber": "Cucumber",
+            "bananna": "Banana",
+            "mushrom": "Mushroom",
+        }
+        cleaned, metadata, rename_map = [], {}, {}
+        for original in inputs:
+            corrected = corrections.get(original.lower(), original.strip())
+            rename_map[original] = corrected
+            if corrected.casefold() not in {x.casefold() for x in cleaned}:
+                cleaned.append(corrected)
+            metadata[corrected] = {
+                "date_type": fallback_date_type(corrected),
+                "confidence": "Low",
+                "original_name": original,
+            }
+        return cleaned, metadata, rename_map, error
+
+    cleaned, metadata, rename_map = [], {}, {}
+    for row in result.get("items", []):
+        original = row.get("original_name", "").strip()
+        if not original:
+            continue
+        corrected = row.get("corrected_name", "").strip() or original
+        date_type = row.get("date_type", fallback_date_type(corrected))
+        confidence = row.get("confidence", "Low")
+        rename_map[original] = corrected
+        if corrected.casefold() not in {x.casefold() for x in cleaned}:
+            cleaned.append(corrected)
+        metadata[corrected] = {
+            "date_type": date_type,
+            "confidence": confidence,
+            "original_name": original,
+        }
+
+    # Protect against a partial model response: keep any input that was not returned.
+    for original in inputs:
+        if original not in rename_map:
+            rename_map[original] = original
+            if original.casefold() not in {x.casefold() for x in cleaned}:
+                cleaned.append(original)
+            metadata.setdefault(original, {
+                "date_type": fallback_date_type(original),
+                "confidence": "Low",
+                "original_name": original,
+            })
+    return cleaned, metadata, rename_map, None
+
+
 def ingredient_schema():
     return {
         "name": "fridge_ingredients",
@@ -291,6 +420,7 @@ for state_key, default in {
     "shopping_list": [],
     "expiry_dates": {},
     "recipe_images": {},
+    "ingredient_meta": {},
 }.items():
     if state_key not in st.session_state:
         st.session_state[state_key] = default
@@ -360,22 +490,56 @@ if page == "Fridge Scanner":
                     if error:
                         st.error(error)
                     else:
-                        detected = [
-                            f"{item['name']} — {item['quantity']} ({item['confidence']} confidence)"
+                        detected_raw = [
+                            f"{item['name']} — {item['quantity']}"
                             for item in result["ingredients"]
                         ]
-                        st.session_state.inventory = detected
-                        st.success(f"{len(detected)} possible ingredients identified. Open My Inventory to review them.")
+                        cleaned, metadata, rename_map, cleanup_error = normalize_inventory_items(detected_raw)
+                        st.session_state.inventory = cleaned
+                        st.session_state.ingredient_meta = metadata
+                        st.session_state.expiry_dates = {
+                            item: entry for item, entry in st.session_state.expiry_dates.items()
+                            if item in cleaned
+                        }
+                        corrections = [
+                            f"{original} → {corrected}"
+                            for original, corrected in rename_map.items()
+                            if original.casefold() != corrected.casefold()
+                        ]
+                        if corrections:
+                            st.info("Spelling corrected: " + "; ".join(corrections))
+                        if cleanup_error:
+                            st.warning("AI spelling cleanup was unavailable. Detected items were kept; please review their names.")
+                        st.success(f"{len(cleaned)} ingredients identified, cleaned, and categorized. Review them in My Inventory.")
             else:
                 st.markdown('<div class="muted-note">Your photo is only used to identify visible food items. Hidden ingredients may be missed.</div>', unsafe_allow_html=True)
     with right:
         with st.container(border=True):
             st.markdown('<div class="section-kicker">QUICK ADD</div><div class="section-heading">Prefer typing?</div><div class="section-copy">Add ingredients you already know you have.</div>', unsafe_allow_html=True)
-            manual_text = st.text_area("Ingredients", placeholder="eggs, spinach, tomatoes, milk", height=132, label_visibility="collapsed")
+            manual_text = st.text_area("Ingredients", placeholder="eggs, spinich, tomatos, milk", height=132, label_visibility="collapsed")
+            st.caption("FridgeChef will fix common typos and automatically suggest a date type for each food.")
             if st.button("＋  Add to my inventory", use_container_width=True):
                 additions = [x.strip() for x in re.split(r"[,\n]", manual_text) if x.strip()]
-                st.session_state.inventory = list(dict.fromkeys(st.session_state.inventory + additions))
-                st.success("Added to your inventory.")
+                cleaned, metadata, rename_map, cleanup_error = normalize_inventory_items(additions)
+                old_dates = st.session_state.expiry_dates.copy()
+                for original, corrected in rename_map.items():
+                    if original in old_dates and corrected not in old_dates:
+                        old_dates[corrected] = old_dates[original]
+                existing = st.session_state.inventory[:]
+                st.session_state.inventory = list(dict.fromkeys(existing + cleaned))
+                st.session_state.ingredient_meta.update(metadata)
+                st.session_state.expiry_dates = old_dates
+                corrections = [
+                    f"{original} → {corrected}"
+                    for original, corrected in rename_map.items()
+                    if original.casefold() != corrected.casefold()
+                ]
+                if corrections:
+                    st.info("Spelling corrected: " + "; ".join(corrections))
+                if cleanup_error:
+                    st.warning("AI spelling cleanup was unavailable. Items were added; please review spelling.")
+                else:
+                    st.success("Ingredients added and categorized automatically.")
             st.divider()
             st.markdown('<div class="tile-icon">🌿</div><div class="tile-title">A little kitchen tip</div><div class="tile-copy">Keep items visible and take the photo from the front of the fridge for better recognition.</div>', unsafe_allow_html=True)
 
@@ -395,33 +559,49 @@ elif page == "My Inventory":
     count = len(st.session_state.inventory)
 
     with st.container(border=True):
-        st.markdown('<div class="section-kicker">KITCHEN INVENTORY</div><div class="section-heading">Your ingredients</div><div class="section-copy">Edit the list below. Keep one ingredient per line.</div>', unsafe_allow_html=True)
+        st.markdown('<div class="section-kicker">KITCHEN INVENTORY</div><div class="section-heading">Your ingredients</div><div class="section-copy">Edit the list below. FridgeChef corrects common spelling mistakes and classifies the date type automatically.</div>', unsafe_allow_html=True)
         inventory_text = st.text_area(
             "Ingredients (one per line)",
             value="\n".join(st.session_state.inventory),
             height=190,
             label_visibility="collapsed",
-            placeholder="Eggs\nSpinach\nTomatoes\nMilk",
+            placeholder="Eggs\nSpinich\nTomatos\nMilk",
         )
         save_col, clear_col = st.columns([1, 1])
         with save_col:
-            if st.button("Save changes", use_container_width=True):
-                new_inventory = [item.strip() for item in inventory_text.splitlines() if item.strip()]
-                st.session_state.inventory = new_inventory
-                st.session_state.expiry_dates = {
-                    item: entry for item, entry in st.session_state.expiry_dates.items()
-                    if item in new_inventory
-                }
-                st.success("Inventory updated.")
+            if st.button("Save & clean up inventory", use_container_width=True):
+                raw_items = [item.strip() for item in inventory_text.splitlines() if item.strip()]
+                old_dates = st.session_state.expiry_dates.copy()
+                cleaned, metadata, rename_map, cleanup_error = normalize_inventory_items(raw_items)
+                remapped_dates = {}
+                for original, corrected in rename_map.items():
+                    entry = old_dates.get(original, old_dates.get(corrected))
+                    if entry:
+                        remapped_dates[corrected] = entry
+                st.session_state.inventory = cleaned
+                st.session_state.ingredient_meta = metadata
+                st.session_state.expiry_dates = remapped_dates
+                corrections = [
+                    f"{original} → {corrected}"
+                    for original, corrected in rename_map.items()
+                    if original.casefold() != corrected.casefold()
+                ]
+                if corrections:
+                    st.info("Spelling corrected: " + "; ".join(corrections))
+                if cleanup_error:
+                    st.warning("AI cleanup was unavailable. Common typos were corrected where possible; please review the list.")
+                else:
+                    st.success("Inventory cleaned and date types assigned automatically.")
         with clear_col:
             if st.button("Clear inventory", use_container_width=True):
                 st.session_state.inventory = []
+                st.session_state.ingredient_meta = {}
                 st.session_state.expiry_dates = {}
                 st.rerun()
 
     st.markdown('<div style="height:8px"></div>', unsafe_allow_html=True)
     with st.container(border=True):
-        st.markdown('<div class="section-kicker">FRESHNESS TRACKER</div><div class="section-heading">Expiration overview</div><div class="section-copy">Add the date printed on each package. Use-by dates are food-safety dates; best-before dates are generally about quality.</div>', unsafe_allow_html=True)
+        st.markdown('<div class="section-kicker">FRESHNESS TRACKER</div><div class="section-heading">Expiration overview</div><div class="section-copy">Enter one date from the package. FridgeChef automatically recommends Use by or Best before based on the food type—no category selection needed.</div>', unsafe_allow_html=True)
         if not st.session_state.inventory:
             st.info("Your inventory is empty. Scan or add ingredients first.")
         else:
@@ -431,26 +611,25 @@ elif page == "My Inventory":
                 if isinstance(stored, date):
                     stored = {"date": stored, "type": "Use by"}
                 stored_date = stored.get("date") if isinstance(stored, dict) else None
-                stored_type = stored.get("type", "Use by") if isinstance(stored, dict) else "Use by"
+                auto_meta = st.session_state.ingredient_meta.get(item, {})
+                auto_type = auto_meta.get(
+                    "date_type",
+                    stored.get("type", fallback_date_type(item)) if isinstance(stored, dict) else fallback_date_type(item),
+                )
+                confidence = auto_meta.get("confidence", "Low")
 
-                item_col, date_col, type_col = st.columns([1.2, 1, 1])
+                item_col, date_col = st.columns([1.2, 1])
                 item_col.markdown(f"**{item}**")
+                item_col.caption(f"Auto category: {auto_type} · {confidence.lower()} confidence")
                 picked = date_col.date_input(
-                    "Date on package",
+                    "Expiry date",
                     value=stored_date,
                     key=f"expiry_date_{index}",
                     format="DD/MM/YYYY",
                     label_visibility="collapsed",
                 )
-                selected_type = type_col.selectbox(
-                    "Date type",
-                    ["Use by", "Best before"],
-                    index=0 if stored_type == "Use by" else 1,
-                    key=f"expiry_type_{index}",
-                    label_visibility="collapsed",
-                )
                 if picked:
-                    st.session_state.expiry_dates[item] = {"date": picked, "type": selected_type}
+                    st.session_state.expiry_dates[item] = {"date": picked, "type": auto_type}
                 else:
                     st.session_state.expiry_dates.pop(item, None)
 
@@ -478,8 +657,9 @@ elif page == "My Inventory":
 
             if past_use_by:
                 st.error(
-                    "**Discard / do not eat:** these ingredients are past their use-by date. "
+                    "**Past recommended Use-by date:** "
                     + ", ".join(f"{item} ({expiry.strftime('%d %b %Y')})" for item, expiry in past_use_by)
+                    + ". Check the package's exact wording and local food-safety guidance before deciding; FridgeChef's category is an AI recommendation, not a safety inspection."
                 )
             if expiring_soon:
                 st.warning(
@@ -498,7 +678,7 @@ elif page == "My Inventory":
             if not (expiring_soon or past_use_by or past_best_before):
                 st.success("No entered dates are due soon or past their date.")
             st.markdown(
-                '<div class="muted-note">The tracker only uses dates you enter. It cannot judge freshness, storage history, or whether food is safe. Follow the package instructions.</div>',
+                '<div class="muted-note">FridgeChef cleans up common typos and recommends a date category from the food name. The exact label on the package always takes priority; the app cannot inspect freshness or storage conditions.</div>',
                 unsafe_allow_html=True,
             )
 
