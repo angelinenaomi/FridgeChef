@@ -633,7 +633,7 @@ if "supabase_client" not in st.session_state or st.session_state.supabase_client
         st.session_state.supabase_client = None
 
 if st.session_state.supabase_client is None:
-    st.error("Koneksi database belum tersedia. Periksa SUPABASE_URL dan SUPABASE_PUBLISHABLE_KEY di Streamlit Secrets.")
+    st.error("Database connection is not available. Check SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY in Streamlit Secrets.")
     st.stop()
 
 if not st.session_state.get("data_loaded"):
@@ -641,8 +641,8 @@ if not st.session_state.get("data_loaded"):
         load_user_data(st.session_state.supabase_client, st.session_state.auth_user_id)
         st.session_state.data_loaded = True
     except Exception as exc:
-        st.error("Akun berhasil login, tetapi tabel database belum siap atau izin database belum benar.")
-        st.caption("Jalankan file supabase/schema.sql di Supabase SQL Editor, lalu refresh aplikasi.")
+        st.error("You are signed in, but the database table or permissions are not ready.")
+        st.caption("Run supabase/schema.sql in the Supabase SQL Editor, then refresh the app.")
         st.code(str(exc))
         st.stop()
 
@@ -677,7 +677,7 @@ with st.sidebar:
     st.caption("FRIDGECHEF · MVP")
     st.divider()
     st.caption("SIGNED IN AS")
-    st.caption(st.session_state.get("auth_email", ""))
+    st.caption(st.session_state.get("auth_username", ""))
     if st.button("Log out", use_container_width=True):
         try:
             st.session_state.supabase_client.auth.sign_out()
