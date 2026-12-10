@@ -10,6 +10,8 @@ An AI-powered recipe and kitchen inventory prototype built with Python and Strea
 - Enter expiration dates manually.
 - Generate 3–5 recipe ideas based on ingredients and preferences.
 - View cooking steps, estimated nutrition, substitutions, and missing ingredients.
+- Generate an illustrative AI food photo for an individual recipe on demand.
+- Track upcoming dates, past use-by dates, and past best-before dates separately.
 - Build and download a shopping list.
 
 ## Run locally
@@ -43,10 +45,13 @@ An AI-powered recipe and kitchen inventory prototype built with Python and Strea
 
 Never commit your API key into the repository.
 
+Recipe photo generation uses the OpenAI Images API with the `gpt-image-2.6-flare` model at low quality. Photos are generated only when the user presses the photo button, and image generation is billed separately according to API usage. You can override the model with the `OPENAI_IMAGE_MODEL` environment variable or Streamlit Secret.
+
 ## Prototype limitations
 
 - AI nutrition values are estimates and are not validated against a nutrition database.
 - Users must verify allergens, food safety, ingredient freshness, and recipe suitability.
+- The expiry dashboard relies entirely on dates and date types entered by the user. It treats past use-by dates as discard alerts and past best-before dates as quality reminders; always follow the package label and local food-safety guidance.
 - Expiration dates are entered by users; the app does not infer freshness from photos.
 - Meituan integration is not implemented.
 - Inventory data is stored in the current Streamlit session and is not a permanent database.
