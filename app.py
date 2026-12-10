@@ -3,7 +3,7 @@ import json
 import base64
 import re
 from io import BytesIO
-from datetime import date
+from datetime import date, datetime, timezone
 
 import streamlit as st
 from PIL import Image, ImageOps
@@ -342,6 +342,112 @@ Input items:
     return cleaned, metadata, rename_map, None
 
 
+
+# ---------- Supabase authentication and persistence ----------
+def supabase_config():
+    try:
+        url = os.getenv("SUPABASE_URL") or st.secrets.get("SUPABASE_URL")
+        key = (
+            os.getenv("SUPABASE_PUBLISHABLE_KEY")
+            or os.getenv("SUPABASE_ANON_KEY")
+            or st.secrets.get("SUPABASE_PUBLISHABLE_KEY")
+            or st.secrets.get("SUPABASE_ANON_KEY")
+        )
+    except Exception:
+        url, key = os.getenv("SUPABASE_URL"), os.getenv("SUPABASE_PUBLISHABLE_KEY") or os.getenv("SUPABASE_ANON_KEY")
+    return url, key
+
+
+def create_supabase_client():
+    url, key = supabase_config()
+    if not url or not key:
+        return None
+    from supabase import create_client
+    return create_client(url, key)
+
+
+def serialize_expiry_dates(values):
+    result = {}
+    for item, entry in values.items():
+        if isinstance(entry, date):
+            result[item] = {"date": entry.isoformat(), "type": "Use by"}
+        elif isinstance(entry, dict):
+            raw_date = entry.get("date")
+            result[item] = {
+                "date": raw_date.isoformat() if isinstance(raw_date, date) else raw_date,
+                "type": entry.get("type", "Use by"),
+            }
+    return result
+
+
+def deserialize_expiry_dates(values):
+    result = {}
+    for item, entry in (values or {}).items():
+        if isinstance(entry, dict):
+            raw_date = entry.get("date")
+            try:
+                restored_date = date.fromisoformat(raw_date) if isinstance(raw_date, str) and raw_date else raw_date
+            except ValueError:
+                restored_date = None
+            result[item] = {"date": restored_date, "type": entry.get("type", "Use by")}
+    return result
+
+
+def load_user_data(client, user_id):
+    response = (
+        client.table("fridgechef_user_data")
+        .select("*")
+        .eq("user_id", user_id)
+        .limit(1)
+        .execute()
+    )
+    rows = response.data or []
+    if not rows:
+        st.session_state.inventory = []
+        st.session_state.ingredient_meta = {}
+        st.session_state.expiry_dates = {}
+        st.session_state.recipes = []
+        st.session_state.recipe_history = []
+        st.session_state.shopping_list = []
+        st.session_state.recipe_images = {}
+        return
+
+    row = rows[0]
+    st.session_state.inventory = row.get("inventory") or []
+    st.session_state.ingredient_meta = row.get("ingredient_meta") or {}
+    st.session_state.expiry_dates = deserialize_expiry_dates(row.get("expiry_dates") or {})
+    st.session_state.recipes = row.get("recipes") or []
+    st.session_state.recipe_history = row.get("recipe_history") or []
+    st.session_state.shopping_list = row.get("shopping_list") or []
+    st.session_state.recipe_images = {}
+
+
+def save_user_data(client, user_id):
+    payload = {
+        "user_id": user_id,
+        "inventory": st.session_state.get("inventory", []),
+        "ingredient_meta": st.session_state.get("ingredient_meta", {}),
+        "expiry_dates": serialize_expiry_dates(st.session_state.get("expiry_dates", {})),
+        "recipes": st.session_state.get("recipes", []),
+        "recipe_history": st.session_state.get("recipe_history", [])[-100:],
+        "shopping_list": st.session_state.get("shopping_list", []),
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
+    client.table("fridgechef_user_data").upsert(payload, on_conflict="user_id").execute()
+
+
+def activate_authenticated_user(client, auth_response):
+    user = getattr(auth_response, "user", None)
+    if user is None:
+        raise RuntimeError("Supabase tidak mengembalikan data pengguna setelah login.")
+    st.session_state["supabase_client"] = client
+    st.session_state["auth_user_id"] = str(user.id)
+    st.session_state["auth_email"] = user.email or ""
+    load_user_data(client, str(user.id))
+    st.session_state["data_loaded"] = True
+
+
+
 def ingredient_schema():
     return {
         "name": "fridge_ingredients",
@@ -421,9 +527,99 @@ for state_key, default in {
     "expiry_dates": {},
     "recipe_images": {},
     "ingredient_meta": {},
+    "recipe_history": [],
 }.items():
     if state_key not in st.session_state:
         st.session_state[state_key] = default
+
+
+# ---------- Sign-in gate ----------
+if not st.session_state.get("auth_user_id"):
+    st.markdown(
+        '<div class="hero-panel"><div class="hero-kicker">WELCOME TO FRIDGECHEF</div>'
+        '<div class="hero-title">Your kitchen,<br>saved in one place.</div>'
+        '<div class="hero-copy">Create an account to keep your ingredients, expiry dates, recipes, and shopping lists for your next visit.</div></div>',
+        unsafe_allow_html=True,
+    )
+    supabase_url, supabase_key = supabase_config()
+    if not supabase_url or not supabase_key:
+        st.error("Database belum dihubungkan. Tambahkan Supabase URL dan Publishable Key di Streamlit App Settings → Secrets.")
+        st.code(
+            'SUPABASE_URL = "https://your-project.supabase.co"\n'
+            'SUPABASE_PUBLISHABLE_KEY = "sb_publishable_your-key"',
+            language="toml",
+        )
+        st.stop()
+
+    try:
+        auth_client = create_supabase_client()
+    except Exception as exc:
+        st.error("Tidak bisa terhubung ke Supabase: " + str(exc))
+        st.stop()
+
+    auth_mode = st.radio("Account", ["Log in", "Create account"], horizontal=True)
+    with st.form("fridgechef_auth_form"):
+        email_input = st.text_input("Email", placeholder="you@example.com")
+        password_input = st.text_input("Password", type="password", placeholder="At least 8 characters")
+        confirm_password = ""
+        if auth_mode == "Create account":
+            confirm_password = st.text_input("Confirm password", type="password")
+        submitted_auth = st.form_submit_button(
+            "Log in" if auth_mode == "Log in" else "Create my account",
+            use_container_width=True,
+        )
+
+    if submitted_auth:
+        email_input = email_input.strip().lower()
+        if not email_input or not password_input:
+            st.warning("Masukkan email dan password.")
+        elif auth_mode == "Create account" and password_input != confirm_password:
+            st.warning("Password dan konfirmasi password belum sama.")
+        elif auth_mode == "Create account" and len(password_input) < 8:
+            st.warning("Gunakan password minimal 8 karakter.")
+        else:
+            try:
+                if auth_mode == "Create account":
+                    auth_response = auth_client.auth.sign_up(
+                        {"email": email_input, "password": password_input}
+                    )
+                    if getattr(auth_response, "session", None):
+                        activate_authenticated_user(auth_client, auth_response)
+                        st.success("Account berhasil dibuat.")
+                        st.rerun()
+                    else:
+                        st.success("Account dibuat. Cek email untuk verifikasi, lalu kembali ke sini untuk login.")
+                else:
+                    auth_response = auth_client.auth.sign_in_with_password(
+                        {"email": email_input, "password": password_input}
+                    )
+                    activate_authenticated_user(auth_client, auth_response)
+                    st.rerun()
+            except Exception as exc:
+                st.error("Login atau pendaftaran gagal: " + str(exc))
+    st.stop()
+
+
+# Restore the current user's database connection after sign-in.
+if "supabase_client" not in st.session_state or st.session_state.supabase_client is None:
+    try:
+        st.session_state.supabase_client = create_supabase_client()
+    except Exception:
+        st.session_state.supabase_client = None
+
+if st.session_state.supabase_client is None:
+    st.error("Koneksi database belum tersedia. Periksa SUPABASE_URL dan SUPABASE_PUBLISHABLE_KEY di Streamlit Secrets.")
+    st.stop()
+
+if not st.session_state.get("data_loaded"):
+    try:
+        load_user_data(st.session_state.supabase_client, st.session_state.auth_user_id)
+        st.session_state.data_loaded = True
+    except Exception as exc:
+        st.error("Akun berhasil login, tetapi tabel database belum siap atau izin database belum benar.")
+        st.caption("Jalankan file supabase/schema.sql di Supabase SQL Editor, lalu refresh aplikasi.")
+        st.code(str(exc))
+        st.stop()
 
 
 # ---------- Sidebar ----------
@@ -436,12 +632,13 @@ with st.sidebar:
     )
     page = st.radio(
         "MENU",
-        ["Fridge Scanner", "My Inventory", "Recipe Generator", "Shopping List"],
+        ["Fridge Scanner", "My Inventory", "Recipe Generator", "Shopping List", "My History"],
         format_func=lambda x: {
             "Fridge Scanner": "📷  Fridge Scanner",
             "My Inventory": "🧺  My Inventory",
             "Recipe Generator": "🍳  Recipe Generator",
             "Shopping List": "🛒  Shopping List",
+            "My History": "🕘  My History",
         }[x],
         label_visibility="visible",
     )
@@ -453,6 +650,21 @@ with st.sidebar:
     )
     st.write("")
     st.caption("FRIDGECHEF · MVP")
+    st.divider()
+    st.caption("SIGNED IN AS")
+    st.caption(st.session_state.get("auth_email", ""))
+    if st.button("Log out", use_container_width=True):
+        try:
+            st.session_state.supabase_client.auth.sign_out()
+        except Exception:
+            pass
+        for key in [
+            "supabase_client", "auth_user_id", "auth_email", "data_loaded",
+            "inventory", "ingredient_meta", "expiry_dates", "recipes",
+            "recipe_history", "shopping_list", "recipe_images",
+        ]:
+            st.session_state.pop(key, None)
+        st.rerun()
 
 
 # ---------- Pages ----------
@@ -743,7 +955,21 @@ values as estimates, not verified database values. Do not assume ingredient fres
                 st.error(error)
             else:
                 st.session_state.recipes = result["recipes"]
-                st.success("Your recipes are ready.")
+                st.session_state.recipe_history.append({
+                    "created_at": datetime.now(timezone.utc).isoformat(),
+                    "recipes": result["recipes"],
+                    "preferences": {
+                        "diet": diet,
+                        "allergies": allergies,
+                        "cuisine": cuisine,
+                        "equipment": equipment,
+                        "max_time": max_time,
+                        "servings": servings,
+                        "other_preferences": preferences,
+                    },
+                })
+                st.session_state.recipe_history = st.session_state.recipe_history[-100:]
+                st.success("Your recipes are ready and saved to My History.")
 
     if st.session_state.recipes:
         st.markdown('<div style="height:12px"></div><div class="section-kicker">MADE FOR YOUR KITCHEN</div><div class="section-heading">Your recipe suggestions</div>', unsafe_allow_html=True)
@@ -818,6 +1044,45 @@ values as estimates, not verified database values. Do not assume ingredient fres
                         )
                         st.success("Missing ingredients added to your shopping list.")
 
+
+elif page == "My History":
+    page_header("YOUR PERSONAL COOKBOOK", "My history", "Your saved recipe generations, available whenever you come back and log in.")
+    history = list(reversed(st.session_state.recipe_history))
+    if not history:
+        st.info("No recipe history yet. Generate your first recipes and they will be saved here automatically.")
+    else:
+        st.markdown(f'<div class="feature-tile"><div class="section-kicker">SAVED GENERATIONS</div><div class="tile-title">{len(history)} recipe sessions saved</div><div class="tile-copy">Your history is linked to your account and stays in the database between visits.</div></div>', unsafe_allow_html=True)
+        for session_index, entry in enumerate(history):
+            created_at = entry.get("created_at", "Saved session")
+            try:
+                display_date = datetime.fromisoformat(created_at.replace("Z", "+00:00")).astimezone().strftime("%d %b %Y · %H:%M")
+            except Exception:
+                display_date = created_at
+            saved_recipes = entry.get("recipes", [])
+            with st.expander(f"{display_date} · {len(saved_recipes)} recipes", expanded=(session_index == 0)):
+                prefs = entry.get("preferences", {})
+                if prefs:
+                    st.caption(
+                        f"Diet: {prefs.get('diet', 'Not specified')} · "
+                        f"Cuisine: {prefs.get('cuisine', 'Any')} · "
+                        f"Servings: {prefs.get('servings', '-')}"
+                    )
+                for recipe_index, recipe in enumerate(saved_recipes, 1):
+                    with st.expander(f"{recipe_index}. {recipe.get('title', 'Saved recipe')}"):
+                        st.write(recipe.get("description", ""))
+                        st.markdown("**Ingredients**")
+                        for ingredient in recipe.get("ingredients", []):
+                            st.write("• " + ingredient)
+                        st.markdown("**Instructions**")
+                        for step_number, instruction in enumerate(recipe.get("instructions", []), 1):
+                            st.write(f"{step_number}. {instruction}")
+                        st.caption(
+                            f"Estimated nutrition per serving: {recipe.get('calories', '-')} kcal · "
+                            f"Protein {recipe.get('protein_g', '-')} g · "
+                            f"Carbs {recipe.get('carbs_g', '-')} g · Fat {recipe.get('fat_g', '-')} g"
+                        )
+
+
 elif page == "Shopping List":
     page_header("STEP 04 · SHOP WITH PURPOSE", "Your shopping list", "Only add what you need. Your list brings together missing ingredients from the recipes you want to make.")
     st.markdown(
@@ -857,6 +1122,20 @@ elif page == "Shopping List":
 
 
 st.divider()
+
+
+# Save the signed-in user's state to Supabase after each Streamlit interaction.
+try:
+    save_user_data(
+        st.session_state.supabase_client,
+        st.session_state.auth_user_id,
+    )
+except Exception as persistence_error:
+    st.error(
+        "Perubahan belum berhasil disimpan ke database. "
+        "Coba refresh setelah koneksi pulih. Detail: " + str(persistence_error)
+    )
+
 st.markdown(
     '<div class="muted-note">FRIDGECHEF MVP · Nutrition values are AI estimates. Always verify allergens, '
     'ingredient freshness, food safety, and recipe suitability. Meituan integration and permanent '
