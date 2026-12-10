@@ -201,9 +201,10 @@ def generate_dish_image(recipe):
     )
     try:
         response = client.images.generate(
-            model=os.getenv("OPENAI_IMAGE_MODEL", "gpt-image-1-mini"),
+            model=os.getenv("OPENAI_IMAGE_MODEL", "gpt-image-2.6-flare"),
             prompt=prompt,
             size="1024x1024",
+            quality="low",
             n=1,
         )
         image_bytes = base64.b64decode(response.data[0].b64_json)
