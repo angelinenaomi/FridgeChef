@@ -439,7 +439,7 @@ elif page == "My Inventory":
                     "Date on package",
                     value=stored_date,
                     key=f"expiry_date_{index}",
-                    format="DD MMM YYYY",
+                    format="DD/MM/YYYY",
                     label_visibility="collapsed",
                 )
                 selected_type = type_col.selectbox(
@@ -590,6 +590,7 @@ values as estimates, not verified database values. Do not assume ingredient fres
                             '<div class="tile-copy">Create an illustrative food photo for this recipe.</div></div>',
                             unsafe_allow_html=True,
                         )
+                        st.caption("Each generated photo uses the OpenAI Images API and may add a small usage charge.")
                         if st.button("Generate dish photo", key=f"recipe_image_{index}", use_container_width=True):
                             with st.spinner("Creating a dish photo..."):
                                 image_bytes, image_error = generate_dish_image(recipe)
