@@ -624,7 +624,7 @@ elif page == "My Inventory":
                 picked = date_col.date_input(
                     "Expiry date",
                     value=stored_date,
-                    key=f"expiry_date_{index}",
+                    key=f"expiry_date_{item}",
                     format="DD/MM/YYYY",
                     label_visibility="collapsed",
                 )
@@ -652,7 +652,7 @@ elif page == "My Inventory":
             st.divider()
             metric1, metric2, metric3 = st.columns(3)
             metric1.metric("Expiring within 3 days", len(expiring_soon))
-            metric2.metric("Past use-by · discard", len(past_use_by))
+            metric2.metric("Past use-by date", len(past_use_by))
             metric3.metric("Past best-before", len(past_best_before))
 
             if past_use_by:
