@@ -3,6 +3,7 @@ import json
 import base64
 import re
 from io import BytesIO
+from datetime import date
 
 import streamlit as st
 from PIL import Image, ImageOps
@@ -10,24 +11,114 @@ from openai import OpenAI
 
 st.set_page_config(page_title="FridgeChef", page_icon="🥗", layout="wide")
 
+# ---------- Visual design ----------
 st.markdown("""
 <style>
-.stApp { background: #F7F7EF; }
-section[data-testid="stSidebar"] { background: #E9F0E3; }
-.hero {
-  background: linear-gradient(120deg, #244B35, #668B58);
-  padding: 30px; border-radius: 20px; color: white; margin-bottom: 20px;
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Playfair+Display:wght@600;700&display=swap');
+
+:root {
+  --cream: #F7F6EF;
+  --paper: #FFFEFA;
+  --sage: #E8EEE3;
+  --sage-strong: #D7E3D1;
+  --green: #315B3D;
+  --green-dark: #203F2B;
+  --green-soft: #6D896B;
+  --ink: #26352A;
+  --muted: #778277;
+  --line: #E4E8DE;
 }
-.hero h1 { font-size: 42px; margin: 0; }
-.hero p { font-size: 16px; opacity: .95; margin-bottom: 0; }
-div.stButton > button, div.stDownloadButton > button {
-  background: #315B3D; color: white; border: 0; border-radius: 10px;
+html, body, [class*="css"] { font-family: 'DM Sans', sans-serif; }
+.stApp { background: var(--cream); color: var(--ink); }
+[data-testid="stAppViewContainer"] > .main { background: var(--cream); }
+.block-container { max-width: 1180px; padding-top: 2.1rem; padding-bottom: 3rem; }
+[data-testid="stHeader"] { background: transparent; }
+[data-testid="stSidebar"] {
+  background: #EEF1E8;
+  border-right: 1px solid #E1E6DC;
 }
-.note { color: #667568; font-size: 13px; }
+[data-testid="stSidebar"] > div { padding-top: 1.3rem; }
+[data-testid="stSidebar"] [data-testid="stRadio"] label {
+  padding: 9px 12px; border-radius: 11px; font-weight: 600; color: #526454;
+}
+[data-testid="stSidebar"] [data-testid="stRadio"] label:hover { background: #E1E9DD; }
+[data-testid="stSidebar"] [data-testid="stRadio"] div[role="radiogroup"] { gap: 7px; }
+h1,h2,h3 { color: var(--ink); letter-spacing: -0.025em; }
+h1 { font-family: 'Playfair Display', Georgia, serif !important; font-weight: 700 !important; }
+h2,h3 { font-family: 'DM Sans', sans-serif !important; font-weight: 700 !important; }
+p, li { color: #4C5A4E; }
+hr { border-color: var(--line); }
+.stButton > button, .stDownloadButton > button, .stFormSubmitButton > button {
+  background: var(--green) !important; color: #fff !important;
+  border: 1px solid var(--green) !important; border-radius: 12px !important;
+  padding: .62rem 1rem !important; font-weight: 700 !important;
+  min-height: 2.8rem; transition: all .15s ease;
+}
+.stButton > button:hover, .stDownloadButton > button:hover, .stFormSubmitButton > button:hover {
+  background: var(--green-dark) !important; border-color: var(--green-dark) !important;
+  color: #fff !important; transform: translateY(-1px);
+}
+.stTextInput input, .stTextArea textarea, .stSelectbox div[data-baseweb="select"],
+.stNumberInput input { border-radius: 10px !important; }
+[data-testid="stFileUploader"], [data-testid="stCameraInput"] {
+  background: #FBFCF8; border: 1px dashed #BBCAB6; border-radius: 16px; padding: 10px;
+}
+[data-testid="stExpander"] {
+  background: var(--paper); border: 1px solid var(--line); border-radius: 15px;
+}
+[data-testid="stMetric"] {
+  background: var(--paper); border: 1px solid var(--line);
+  padding: 14px 16px; border-radius: 15px;
+}
+[data-testid="stAlert"] { border-radius: 13px; }
+div[data-testid="stVerticalBlockBorderWrapper"] {
+  background: var(--paper); border: 1px solid var(--line); border-radius: 17px;
+}
+.brand-mark {
+  display:flex; align-items:center; gap:10px; padding: 7px 3px 19px;
+}
+.brand-icon {
+  width:42px; height:42px; display:flex; align-items:center; justify-content:center;
+  border-radius:14px; background:#315B3D; color:white; font-size:22px;
+}
+.brand-name { font-size:20px; font-weight:800; color:#25432E; letter-spacing:-.5px; }
+.brand-sub { font-size:11px; color:#7A8979; margin-top:1px; letter-spacing:.08em; text-transform:uppercase; }
+.eyebrow {
+  color:#70846D; font-size:11px; letter-spacing:.16em; font-weight:800;
+  text-transform:uppercase; margin-bottom:8px;
+}
+.page-title { font-family:'Playfair Display',Georgia,serif; font-size:39px; line-height:1.12;
+  color:#263B2C; margin:0 0 8px; font-weight:700; }
+.page-subtitle { color:#758174; font-size:15px; line-height:1.55; margin:0; max-width:760px; }
+.hero-panel {
+  background:linear-gradient(118deg,#244B35 0%,#416D4A 62%,#77936C 100%);
+  padding:32px 34px; border-radius:23px; color:#fff; margin:4px 0 22px;
+  box-shadow:0 12px 28px rgba(40,75,48,.12);
+}
+.hero-kicker { color:#DDE9D7; font-size:11px; font-weight:800; letter-spacing:.16em; text-transform:uppercase; }
+.hero-title { color:#fff; font-family:'Playfair Display',Georgia,serif; font-size:36px; font-weight:700; line-height:1.12; margin:9px 0; }
+.hero-copy { color:#E7EFE3; font-size:14px; line-height:1.6; max-width:650px; }
+.hero-chip { display:inline-block; margin-top:14px; padding:6px 11px; border:1px solid rgba(255,255,255,.3); border-radius:99px; color:#F4F7F0; font-size:11px; }
+.section-kicker { color:#789078; font-size:11px; font-weight:800; letter-spacing:.14em; text-transform:uppercase; margin-bottom:5px; }
+.section-heading { font-size:22px; font-weight:800; color:#2D4432; margin-bottom:4px; }
+.section-copy { color:#7A8678; font-size:13px; margin-bottom:12px; }
+.feature-tile {
+  background:#FFFEFA; border:1px solid #E4E8DE; border-radius:16px;
+  padding:17px 18px; min-height:118px;
+}
+.tile-icon { font-size:22px; margin-bottom:8px; }
+.tile-title { font-size:14px; font-weight:800; color:#344A37; margin-bottom:4px; }
+.tile-copy { font-size:12px; color:#7C877B; line-height:1.45; }
+.muted-note { color:#788578; font-size:12px; line-height:1.5; }
+.recipe-label {
+  display:inline-block; padding:5px 9px; border-radius:99px;
+  background:#EDF3E9; color:#466347; font-size:11px; font-weight:700; margin-right:5px;
+}
 </style>
 """, unsafe_allow_html=True)
 
 
+# ---------- AI helpers ----------
 def get_api_key():
     key = os.getenv("OPENAI_API_KEY")
     try:
@@ -54,7 +145,7 @@ def to_data_url(uploaded_image):
 def ask_ai(prompt, image_data_url=None, output_schema=None):
     client = get_client()
     if client is None:
-        return None, "Add your OPENAI_API_KEY in Streamlit Secrets to enable AI features."
+        return None, "Tambahkan OPENAI_API_KEY di Streamlit Secrets untuk mengaktifkan fitur AI."
     content = [{"type": "input_text", "text": prompt}]
     if image_data_url:
         content.append({"type": "input_image", "image_url": image_data_url})
@@ -141,136 +232,197 @@ def recipe_schema():
     }
 
 
+def page_header(eyebrow, title, subtitle):
+    st.markdown(
+        f'<div class="eyebrow">{eyebrow}</div>'
+        f'<div class="page-title">{title}</div>'
+        f'<p class="page-subtitle">{subtitle}</p><div style="height:20px"></div>',
+        unsafe_allow_html=True,
+    )
+
+
+# ---------- Session state ----------
 for state_key, default in {
     "inventory": [],
     "recipes": [],
     "shopping_list": [],
+    "expiry_dates": {},
 }.items():
     if state_key not in st.session_state:
         st.session_state[state_key] = default
 
-with st.sidebar:
-    st.markdown("## 🥗 FridgeChef")
-    page = st.radio(
-        "Navigate",
-        ["Fridge Scanner", "My Inventory", "Recipe Generator", "Shopping List"],
-    )
-    st.divider()
-    st.caption("Your kitchen, smarter.")
-    st.caption("Review AI suggestions before cooking.")
 
-if page == "Fridge Scanner":
+# ---------- Sidebar ----------
+with st.sidebar:
     st.markdown(
-        '<div class="hero"><h1>What\'s in your fridge?</h1>'
-        '<p>Scan your ingredients, confirm your inventory, and discover what you can cook.</p></div>',
+        '<div class="brand-mark"><div class="brand-icon">🥗</div>'
+        '<div><div class="brand-name">FridgeChef</div>'
+        '<div class="brand-sub">Your kitchen, smarter</div></div></div>',
         unsafe_allow_html=True,
     )
-    scanner_col, manual_col = st.columns(2)
-    with scanner_col:
-        uploaded = st.camera_input("Take a photo of your fridge")
-        if uploaded is None:
-            uploaded = st.file_uploader(
-                "Or upload a fridge photo",
-                type=["jpg", "jpeg", "png", "webp"],
-            )
-        if uploaded:
-            data_url, preview = to_data_url(uploaded)
-            st.image(preview, caption="Your fridge photo", use_container_width=True)
-            if st.button("✨ Detect ingredients", use_container_width=True):
-                prompt = (
-                    "Identify food ingredients clearly visible in this refrigerator image. "
-                    "Do not guess hidden or covered items. Estimate a rough quantity and set "
-                    "confidence to High, Medium, or Low. Return only the requested structured data."
-                )
-                with st.spinner("AI is checking your fridge..."):
-                    result, error = ask_ai(prompt, data_url, ingredient_schema())
-                if error:
-                    st.error(error)
-                else:
-                    detected = [
-                        f"{item['name']} — {item['quantity']} ({item['confidence']} confidence)"
-                        for item in result["ingredients"]
-                    ]
-                    st.session_state.inventory = detected
-                    st.success(
-                        f"Found {len(detected)} possible ingredients. Review them in My Inventory."
+    page = st.radio(
+        "MENU",
+        ["Fridge Scanner", "My Inventory", "Recipe Generator", "Shopping List"],
+        format_func=lambda x: {
+            "Fridge Scanner": "📷  Fridge Scanner",
+            "My Inventory": "🧺  My Inventory",
+            "Recipe Generator": "🍳  Recipe Generator",
+            "Shopping List": "🛒  Shopping List",
+        }[x],
+        label_visibility="visible",
+    )
+    st.divider()
+    st.markdown(
+        '<div class="muted-note">Make the most of what you already have. '
+        'Scan, cook, and shop with less waste.</div>',
+        unsafe_allow_html=True,
+    )
+    st.write("")
+    st.caption("FRIDGECHEF · MVP")
+
+
+# ---------- Pages ----------
+if page == "Fridge Scanner":
+    st.markdown(
+        '<div class="hero-panel">'
+        '<div class="hero-kicker">SMART KITCHEN COMPANION</div>'
+        '<div class="hero-title">Good food starts<br>with what you have.</div>'
+        '<div class="hero-copy">Take a quick look inside your fridge. FridgeChef helps you identify '
+        'ingredients and turn them into meals worth looking forward to.</div>'
+        '<div class="hero-chip">✦ Less food waste · More everyday inspiration</div>'
+        '</div>',
+        unsafe_allow_html=True,
+    )
+    page_header("STEP 01 · DISCOVER", "Scan your fridge", "Upload a photo or enter ingredients manually. You can review and edit everything before generating recipes.")
+
+    left, right = st.columns([1.12, 0.88], gap="large")
+    with left:
+        with st.container(border=True):
+            st.markdown('<div class="section-kicker">PHOTO SCANNER</div><div class="section-heading">Show us what’s inside</div><div class="section-copy">A clear, well-lit photo works best.</div>', unsafe_allow_html=True)
+            uploaded = st.camera_input("Take a photo of your fridge")
+            if uploaded is None:
+                uploaded = st.file_uploader("Or choose a photo", type=["jpg", "jpeg", "png", "webp"])
+            if uploaded:
+                data_url, preview = to_data_url(uploaded)
+                st.image(preview, use_container_width=True)
+                if st.button("✨  Identify ingredients", use_container_width=True):
+                    prompt = (
+                        "Identify food ingredients clearly visible in this refrigerator image. "
+                        "Do not guess hidden or covered items. Estimate rough quantities and set "
+                        "confidence to High, Medium, or Low. Return only the requested structured data."
                     )
-    with manual_col:
-        st.subheader("Prefer manual entry?")
-        manual_text = st.text_area(
-            "Enter ingredients separated by commas",
-            placeholder="eggs, spinach, tomatoes, milk",
-        )
-        if st.button("Add ingredients", use_container_width=True):
-            additions = [x.strip() for x in re.split(r"[,\n]", manual_text) if x.strip()]
-            st.session_state.inventory = list(
-                dict.fromkeys(st.session_state.inventory + additions)
-            )
-            st.success("Ingredients added to your inventory.")
-        st.info(
-            "Photo recognition can miss hidden ingredients. Please review and correct the list."
-        )
+                    with st.spinner("Looking through your fridge..."):
+                        result, error = ask_ai(prompt, data_url, ingredient_schema())
+                    if error:
+                        st.error(error)
+                    else:
+                        detected = [
+                            f"{item['name']} — {item['quantity']} ({item['confidence']} confidence)"
+                            for item in result["ingredients"]
+                        ]
+                        st.session_state.inventory = detected
+                        st.success(f"{len(detected)} possible ingredients identified. Open My Inventory to review them.")
+            else:
+                st.markdown('<div class="muted-note">Your photo is only used to identify visible food items. Hidden ingredients may be missed.</div>', unsafe_allow_html=True)
+    with right:
+        with st.container(border=True):
+            st.markdown('<div class="section-kicker">QUICK ADD</div><div class="section-heading">Prefer typing?</div><div class="section-copy">Add ingredients you already know you have.</div>', unsafe_allow_html=True)
+            manual_text = st.text_area("Ingredients", placeholder="eggs, spinach, tomatoes, milk", height=132, label_visibility="collapsed")
+            if st.button("＋  Add to my inventory", use_container_width=True):
+                additions = [x.strip() for x in re.split(r"[,\n]", manual_text) if x.strip()]
+                st.session_state.inventory = list(dict.fromkeys(st.session_state.inventory + additions))
+                st.success("Added to your inventory.")
+            st.divider()
+            st.markdown('<div class="tile-icon">🌿</div><div class="tile-title">A little kitchen tip</div><div class="tile-copy">Keep items visible and take the photo from the front of the fridge for better recognition.</div>', unsafe_allow_html=True)
+
+    st.markdown('<div style="height:8px"></div><div class="section-kicker">YOUR WORKFLOW</div>', unsafe_allow_html=True)
+    c1, c2, c3 = st.columns(3)
+    for col, icon, title, copy in [
+        (c1, "📷", "Scan", "Identify ingredients from a photo."),
+        (c2, "🍳", "Create", "Find recipes that fit your preferences."),
+        (c3, "🛒", "Shop smarter", "Collect only the ingredients you are missing."),
+    ]:
+        with col:
+            st.markdown(f'<div class="feature-tile"><div class="tile-icon">{icon}</div><div class="tile-title">{title}</div><div class="tile-copy">{copy}</div></div>', unsafe_allow_html=True)
+
 
 elif page == "My Inventory":
-    st.title("🧺 My Inventory")
-    st.write("Review and edit the ingredients detected by AI or entered manually.")
-    inventory_text = st.text_area(
-        "Ingredients (one per line)",
-        value="\n".join(st.session_state.inventory),
-        height=220,
-    )
-    save_col, clear_col = st.columns(2)
-    with save_col:
-        if st.button("Save inventory", use_container_width=True):
-            st.session_state.inventory = [
-                item.strip() for item in inventory_text.splitlines() if item.strip()
-            ]
-            st.success("Inventory saved.")
-    with clear_col:
-        if st.button("Clear inventory", use_container_width=True):
-            st.session_state.inventory = []
-            st.rerun()
-    st.subheader("Expiration tracking")
-    st.caption(
-        "Add or confirm expiration dates yourself. A photo cannot reliably determine freshness or expiry."
-    )
-    for index, item in enumerate(st.session_state.inventory):
-        item_col, date_col = st.columns([2, 1])
-        item_col.write("• " + item)
-        date_col.date_input(
-            "Use by",
-            key=f"expiry_{index}",
+    page_header("STEP 02 · ORGANIZE", "My inventory", "Keep track of what is already in your kitchen and note which ingredients should be used soon.")
+    count = len(st.session_state.inventory)
+    tracked = len(st.session_state.expiry_dates)
+    m1, m2, m3 = st.columns(3)
+    m1.metric("Ingredients saved", count)
+    m2.metric("Expiry dates added", tracked)
+    m3.metric("Recipes created", len(st.session_state.recipes))
+
+    with st.container(border=True):
+        st.markdown('<div class="section-kicker">KITCHEN INVENTORY</div><div class="section-heading">Your ingredients</div><div class="section-copy">Edit the list below. Keep one ingredient per line.</div>', unsafe_allow_html=True)
+        inventory_text = st.text_area(
+            "Ingredients (one per line)",
+            value="\n".join(st.session_state.inventory),
+            height=190,
             label_visibility="collapsed",
+            placeholder="Eggs\nSpinach\nTomatoes\nMilk",
         )
+        save_col, clear_col = st.columns([1, 1])
+        with save_col:
+            if st.button("Save changes", use_container_width=True):
+                st.session_state.inventory = [item.strip() for item in inventory_text.splitlines() if item.strip()]
+                st.success("Inventory updated.")
+        with clear_col:
+            if st.button("Clear inventory", use_container_width=True):
+                st.session_state.inventory = []
+                st.session_state.expiry_dates = {}
+                st.rerun()
+
+    st.markdown('<div style="height:8px"></div>', unsafe_allow_html=True)
+    with st.container(border=True):
+        st.markdown('<div class="section-kicker">FRESHNESS TRACKER</div><div class="section-heading">Use these ingredients soon</div><div class="section-copy">Enter expiry dates yourself. A photo cannot reliably tell whether food is fresh or safe to eat.</div>', unsafe_allow_html=True)
+        if not st.session_state.inventory:
+            st.info("Your inventory is empty. Scan or add ingredients first.")
+        else:
+            for index, item in enumerate(st.session_state.inventory):
+                item_col, date_col = st.columns([1.5, 1])
+                item_col.markdown(f"**{item}**")
+                key = f"expiry_{index}"
+                default_value = st.session_state.expiry_dates.get(item, date.today())
+                picked = date_col.date_input("Use by", value=default_value, key=key, label_visibility="collapsed")
+                st.session_state.expiry_dates[item] = picked
+
 
 elif page == "Recipe Generator":
-    st.title("🍳 Personalized Recipe Generator")
+    page_header("STEP 03 · GET INSPIRED", "What shall we cook?", "Tell us what you like. FridgeChef will build practical recipe ideas around your available ingredients.")
     if st.session_state.inventory:
-        st.write("**Available ingredients:** " + ", ".join(st.session_state.inventory))
+        st.markdown(
+            '<div class="feature-tile"><div class="section-kicker">READY TO USE</div>'
+            f'<div class="tile-title">{len(st.session_state.inventory)} ingredients in your inventory</div>'
+            f'<div class="tile-copy">{", ".join(st.session_state.inventory)}</div></div>',
+            unsafe_allow_html=True,
+        )
     else:
-        st.info("Add ingredients in Fridge Scanner or My Inventory first.")
+        st.warning("Add ingredients in Fridge Scanner or My Inventory first.")
 
-    with st.form("recipe_preferences"):
-        diet_col, cuisine_col, time_col = st.columns(3)
-        diet = diet_col.selectbox(
-            "Diet preference",
-            ["No restriction", "High protein", "Vegetarian", "Vegan", "Low carbohydrate", "Balanced"],
-        )
-        allergies = diet_col.text_input("Allergies (list all that apply)")
-        cuisine = cuisine_col.selectbox(
-            "Cuisine", ["Any", "Chinese", "Indonesian", "Western", "Japanese", "Korean", "Italian"]
-        )
-        equipment = cuisine_col.multiselect(
-            "Available equipment",
-            ["Stove", "Oven", "Microwave", "Air fryer", "Rice cooker"],
-            default=["Stove"],
-        )
-        max_time = time_col.slider("Maximum cooking time (minutes)", 10, 90, 30)
-        servings = time_col.number_input("Servings", min_value=1, max_value=8, value=2)
-        preferences = st.text_input(
-            "Other preferences", placeholder="eg. budget-friendly, not spicy"
-        )
-        submitted = st.form_submit_button("Generate 3–5 recipes", use_container_width=True)
+    with st.container(border=True):
+        st.markdown('<div class="section-kicker">YOUR COOKING PREFERENCES</div><div class="section-heading">Make it your own</div><div class="section-copy">These preferences help tailor the recipe suggestions.</div>', unsafe_allow_html=True)
+        with st.form("recipe_preferences"):
+            diet_col, cuisine_col, time_col = st.columns(3)
+            diet = diet_col.selectbox(
+                "Diet preference",
+                ["No restriction", "High protein", "Vegetarian", "Vegan", "Low carbohydrate", "Balanced"],
+            )
+            allergies = diet_col.text_input("Allergies (list all that apply)", placeholder="e.g. peanuts, shellfish")
+            cuisine = cuisine_col.selectbox(
+                "Cuisine", ["Any", "Chinese", "Indonesian", "Western", "Japanese", "Korean", "Italian"]
+            )
+            equipment = cuisine_col.multiselect(
+                "Available equipment",
+                ["Stove", "Oven", "Microwave", "Air fryer", "Rice cooker"],
+                default=["Stove"],
+            )
+            max_time = time_col.slider("Maximum cooking time", 10, 90, 30, format="%d min")
+            servings = time_col.number_input("Servings", min_value=1, max_value=8, value=2)
+            preferences = st.text_input("Other preferences", placeholder="e.g. budget-friendly, not spicy")
+            submitted = st.form_submit_button("✨  Generate my recipes", use_container_width=True)
 
     if submitted:
         if not st.session_state.inventory:
@@ -292,74 +444,98 @@ protein, carbohydrates and fat per serving, possible substitutions, and missing
 ingredients. Do not claim that a recipe is guaranteed allergen-free. Treat nutrition
 values as estimates, not verified database values. Do not assume ingredient freshness.
 """
-            with st.spinner("Creating recipes for you..."):
+            with st.spinner("Creating recipe ideas for you..."):
                 result, error = ask_ai(prompt, output_schema=recipe_schema())
             if error:
                 st.error(error)
             else:
                 st.session_state.recipes = result["recipes"]
-                st.success("Recipes generated.")
+                st.success("Your recipes are ready.")
 
-    for index, recipe in enumerate(st.session_state.recipes):
-        total_time = recipe["prep_minutes"] + recipe["cook_minutes"]
-        with st.expander(
-            f"{index + 1}. {recipe['title']} · {total_time} min · {recipe['difficulty']}",
-            expanded=(index == 0),
-        ):
-            st.write(recipe["description"])
-            st.markdown("**Ingredients**")
-            for ingredient in recipe["ingredients"]:
-                st.write("• " + ingredient)
-            st.markdown("**Instructions**")
-            for step_number, instruction in enumerate(recipe["instructions"], 1):
-                st.write(f"{step_number}. {instruction}")
-            st.markdown(
-                f"**Estimated nutrition per serving:** {recipe['calories']} kcal · "
-                f"Protein {recipe['protein_g']}g · Carbs {recipe['carbs_g']}g · "
-                f"Fat {recipe['fat_g']}g"
-            )
-            if recipe["substitutions"]:
-                st.markdown("**Possible substitutions**")
-                for suggestion in recipe["substitutions"]:
-                    st.write("• " + suggestion)
-            if recipe["missing_ingredients"]:
-                st.warning("Missing ingredients: " + ", ".join(recipe["missing_ingredients"]))
-                if st.button("Add missing ingredients to shopping list", key=f"add_{index}"):
-                    st.session_state.shopping_list = list(
-                        dict.fromkeys(
-                            st.session_state.shopping_list + recipe["missing_ingredients"]
+    if st.session_state.recipes:
+        st.markdown('<div style="height:12px"></div><div class="section-kicker">MADE FOR YOUR KITCHEN</div><div class="section-heading">Your recipe suggestions</div>', unsafe_allow_html=True)
+        for index, recipe in enumerate(st.session_state.recipes):
+            total_time = recipe["prep_minutes"] + recipe["cook_minutes"]
+            with st.expander(
+                f"{index + 1}.  {recipe['title']}     ·     {total_time} min     ·     {recipe['difficulty']}",
+                expanded=(index == 0),
+            ):
+                st.write(recipe["description"])
+                tags_col1, tags_col2, tags_col3 = st.columns(3)
+                tags_col1.markdown(f'<span class="recipe-label">⏱ {total_time} min</span>', unsafe_allow_html=True)
+                tags_col2.markdown(f'<span class="recipe-label">♨ {recipe["difficulty"]}</span>', unsafe_allow_html=True)
+                tags_col3.markdown(f'<span class="recipe-label">🍽 {servings if "servings" in locals() else 2} servings</span>', unsafe_allow_html=True)
+                ingredients_col, steps_col = st.columns([0.9, 1.1])
+                with ingredients_col:
+                    st.markdown("**What you need**")
+                    for ingredient in recipe["ingredients"]:
+                        st.write("• " + ingredient)
+                    if recipe["missing_ingredients"]:
+                        st.warning("Missing: " + ", ".join(recipe["missing_ingredients"]))
+                    if recipe["substitutions"]:
+                        st.markdown("**Easy swaps**")
+                        for suggestion in recipe["substitutions"]:
+                            st.write("• " + suggestion)
+                with steps_col:
+                    st.markdown("**Let's cook**")
+                    for step_number, instruction in enumerate(recipe["instructions"], 1):
+                        st.write(f"{step_number}. {instruction}")
+                st.divider()
+                n1, n2, n3, n4 = st.columns(4)
+                n1.metric("Calories", f"{recipe['calories']} kcal")
+                n2.metric("Protein", f"{recipe['protein_g']} g")
+                n3.metric("Carbs", f"{recipe['carbs_g']} g")
+                n4.metric("Fat", f"{recipe['fat_g']} g")
+                if recipe["missing_ingredients"]:
+                    if st.button("＋  Add missing items to shopping list", key=f"add_{index}"):
+                        st.session_state.shopping_list = list(
+                            dict.fromkeys(st.session_state.shopping_list + recipe["missing_ingredients"])
                         )
-                    )
-                    st.success("Added to shopping list.")
+                        st.success("Missing ingredients added to your shopping list.")
+
 
 elif page == "Shopping List":
-    st.title("🛒 Smart Shopping List")
-    st.write("Collect missing ingredients from the recipes you want to cook.")
-    new_item = st.text_input("Add an item manually")
-    if st.button("Add item") and new_item.strip():
-        st.session_state.shopping_list.append(new_item.strip())
-    if st.session_state.shopping_list:
-        edited_list = st.text_area(
-            "Shopping list (one item per line)",
-            value="\n".join(st.session_state.shopping_list),
-            height=220,
-        )
-        if st.button("Save shopping list"):
-            st.session_state.shopping_list = [
-                item.strip() for item in edited_list.splitlines() if item.strip()
-            ]
-            st.success("Shopping list saved.")
-        st.download_button(
-            "Download shopping list",
-            "\n".join(st.session_state.shopping_list),
-            file_name="fridgechef_shopping_list.txt",
-        )
-    else:
-        st.info("Your shopping list is empty. Add missing ingredients from a generated recipe.")
+    page_header("STEP 04 · SHOP WITH PURPOSE", "Your shopping list", "Only add what you need. Your list brings together missing ingredients from the recipes you want to make.")
+    st.markdown(
+        f'<div class="feature-tile"><div class="section-kicker">SHOPPING SUMMARY</div>'
+        f'<div class="tile-title">{len(st.session_state.shopping_list)} items on your list</div>'
+        '<div class="tile-copy">You can edit this list, add extra items, or download it before heading to the store.</div></div>',
+        unsafe_allow_html=True,
+    )
+    st.write("")
+    with st.container(border=True):
+        st.markdown('<div class="section-heading">What do you need?</div>', unsafe_allow_html=True)
+        new_item = st.text_input("Add an item", placeholder="e.g. parmesan cheese", label_visibility="collapsed")
+        if st.button("＋  Add item"):
+            if new_item.strip():
+                st.session_state.shopping_list = list(dict.fromkeys(st.session_state.shopping_list + [new_item.strip()]))
+                st.rerun()
+        if st.session_state.shopping_list:
+            edited_list = st.text_area(
+                "Shopping list (one item per line)",
+                value="\n".join(st.session_state.shopping_list),
+                height=220,
+            )
+            save_col, download_col = st.columns(2)
+            with save_col:
+                if st.button("Save shopping list", use_container_width=True):
+                    st.session_state.shopping_list = [item.strip() for item in edited_list.splitlines() if item.strip()]
+                    st.success("Shopping list saved.")
+            with download_col:
+                st.download_button(
+                    "Download list",
+                    "\n".join([item.strip() for item in edited_list.splitlines() if item.strip()]),
+                    file_name="fridgechef_shopping_list.txt",
+                    use_container_width=True,
+                )
+        else:
+            st.info("Your list is empty. Generate a recipe and add its missing ingredients here.")
+
 
 st.divider()
-st.caption(
-    "FridgeChef prototype · Nutrition values are AI estimates. Always verify allergens, "
-    "ingredient freshness, food safety, and recipe suitability. Meituan integration and "
-    "permanent database storage are not included in this prototype."
+st.markdown(
+    '<div class="muted-note">FRIDGECHEF MVP · Nutrition values are AI estimates. Always verify allergens, '
+    'ingredient freshness, food safety, and recipe suitability. Meituan integration and permanent '
+    'database storage are not included yet.</div>',
+    unsafe_allow_html=True,
 )
