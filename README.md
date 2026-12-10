@@ -4,10 +4,10 @@ An AI-powered recipe and kitchen inventory application built with Python and Str
 
 ## Features
 
-- Create an account and sign in with email and password.
-- Keep a personal inventory across visits.
+- Create an account and sign in with a username and password.
+- Keep a personal inventory between visits.
 - Scan or upload a fridge photo and use AI to identify visible ingredients.
-- Automatically clean up common ingredient spelling mistakes.
+- Automatically correct common ingredient spelling mistakes.
 - Recommend a default Use by or Best before category from the food type.
 - Save expiry dates and show reminders for items nearing or past their entered dates.
 - Generate 3–5 personalized recipes.
@@ -18,16 +18,22 @@ An AI-powered recipe and kitchen inventory application built with Python and Str
 ## Required services
 
 - **Streamlit Community Cloud** to host the app.
-- **Supabase** for user authentication and persistent PostgreSQL data.
-- **OpenAI API** for image recognition, recipe generation, and optional recipe photos.
+- **Supabase** for authentication and persistent PostgreSQL data.
+- **OpenAI API** for ingredient recognition, recipe generation, and optional recipe photos.
+
+## Important: username-only sign-in
+
+Supabase Password Auth natively accepts an email address or phone number as its login identifier. FridgeChef therefore maps each username to an internal, non-deliverable sign-in identifier ending in `@fridgechef.invalid`. Users only see and enter their username; they do not need to enter an email address.
+
+Because this internal identifier cannot receive mail, **email confirmation must be disabled** for this demo. Password reset by email is not available. Users must keep their passwords safe. This is a prototype convenience, not a recommended production authentication design.
 
 ## One-time Supabase setup
 
 1. Create a project at https://supabase.com/dashboard.
 2. Open **SQL Editor** in your Supabase project.
-3. Open this repository's `supabase/schema.sql`, copy its full contents, paste them into a new SQL query, and run it. This creates the FridgeChef data table and row-level security policy.
+3. Open this repository's `supabase/schema.sql`, copy its full contents, paste into a new SQL query, and run it. This creates the FridgeChef data table and a Row Level Security policy so each signed-in user can access only their own data.
 4. In **Project Settings → API Keys**, copy the **Project URL** and the **Publishable key** (starts with `sb_publishable_`). A legacy `anon` key also works if that is what your project provides. Never use a `service_role` or `sb_secret_` key in this app.
-5. In **Authentication → URL Configuration**, set the Site URL to your deployed Streamlit app URL (for example, `https://your-app-name.streamlit.app`) so email confirmation links return to your app.
+5. In **Authentication → Sign In / Providers → Email**, keep the Email provider enabled but turn **OFF Confirm email**. This prevents verification messages from being sent and allows sign-up to return an active session.
 
 ## Streamlit Community Cloud secrets
 
@@ -50,12 +56,12 @@ Save the secrets and reboot the Streamlit app.
 ## First use
 
 1. Open the deployed Streamlit app.
-2. Choose **Create account** and register with an email address and password.
-3. If email confirmation is enabled, confirm the email and return to the app.
-4. Choose **Log in**.
-5. Your inventory, expiry dates, generated recipes, recipe history, and shopping list are saved to your account's database automatically.
+2. Select **Create account**.
+3. Choose a unique username (3–20 characters; letters, numbers, periods, underscores, and hyphens) and a password of at least 8 characters.
+4. Your account is created and you are signed in immediately; no email address or verification step is required.
+5. On future visits, select **Log in** and enter the same username and password.
 
-Each account can access only its own row in the database. This is enforced by Supabase Row Level Security. The application uses a Publishable/anon key with user authentication; it does not use an elevated service-role key.
+Your inventory, expiry dates, generated recipes, recipe history, and shopping list are saved to Supabase. Each account can access only its own row in the database, enforced by Supabase Row Level Security.
 
 ## Run locally
 
@@ -75,6 +81,7 @@ Each account can access only its own row in the database. This is enforced by Su
 
 ## Notes and limitations
 
+- Username-only accounts cannot use email password recovery. A forgotten password currently means the account cannot be recovered.
 - Recipe photos are generated only when the user clicks the photo button. Image generation is billed separately according to OpenAI API usage.
 - Recipe images are held in the current session; recipe text and recipe history are saved in Supabase.
 - Nutrition values are AI estimates and are not validated against a nutrition database.
