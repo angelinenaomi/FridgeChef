@@ -2,6 +2,10 @@
 
 An AI-powered recipe and kitchen inventory application built with Python and Streamlit.
 
+## Project evidence
+
+See [PROJECT_EVIDENCE_REPORT.md](PROJECT_EVIDENCE_REPORT.md) for the current feature audit, screenshot checklist, end-to-end test procedure, test-case table, and planned failure scenarios.
+
 ## Features
 
 - Create an account and sign in with a username and password.
