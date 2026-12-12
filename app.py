@@ -519,6 +519,39 @@ def recipe_schema():
     }
 
 
+def get_expired_items():
+    """Return ingredients whose user-entered date is before today, regardless of date label type."""
+    today = date.today()
+    expired = []
+    for item in st.session_state.inventory:
+        entry = st.session_state.expiry_dates.get(item, {})
+        raw_date = entry.get("date") if isinstance(entry, dict) else entry
+        if isinstance(raw_date, str):
+            try:
+                raw_date = date.fromisoformat(raw_date)
+            except ValueError:
+                raw_date = None
+        if isinstance(raw_date, date) and raw_date < today:
+            expired.append({
+                "name": item,
+                "date": raw_date,
+                "type": entry.get("type", "Unknown") if isinstance(entry, dict) else "Unknown",
+            })
+    return expired
+
+
+def recipe_uses_any_named_item(recipe, item_names):
+    for item in item_names:
+        item_tokens = normalize_recipe_ingredient(item)
+        if not item_tokens:
+            continue
+        for line in recipe.get("ingredients", []):
+            line_tokens = normalize_recipe_ingredient(line)
+            if item_tokens.issubset(line_tokens) or line_tokens.issubset(item_tokens):
+                return True
+    return False
+
+
 def get_expiring_soon_items(days=3):
     """Return inventory items with a user-entered date from today through the next N days."""
     today = date.today()
@@ -1075,15 +1108,27 @@ elif page == "My Inventory":
 elif page == "Recipe Generator":
     page_header("STEP 03 · GET INSPIRED", "What shall we cook?", "Real dishes, familiar menus, and smart suggestions for ingredients you should use soon.")
     expiring_items = get_expiring_soon_items(days=3)
+    expired_items = get_expired_items()
+    expired_names = [item["name"] for item in expired_items]
+    available_inventory = [item for item in st.session_state.inventory if item not in expired_names]
+
     if st.session_state.inventory:
         st.markdown(
             '<div class="feature-tile"><div class="section-kicker">READY TO USE</div>'
-            f'<div class="tile-title">{len(st.session_state.inventory)} ingredients in your inventory</div>'
-            f'<div class="tile-copy">{", ".join(st.session_state.inventory)}</div></div>',
+            f'<div class="tile-title">{len(available_inventory)} available ingredients · {len(expired_items)} expired and excluded</div>'
+            f'<div class="tile-copy">{", ".join(available_inventory) if available_inventory else "No ingredients currently available for recipes."}</div></div>',
             unsafe_allow_html=True,
         )
     else:
         st.warning("Add ingredients in Fridge Scanner or My Inventory first.")
+
+    if expired_items:
+        expired_labels = ", ".join(
+            f"{item['name']} (date passed: {item['date'].strftime('%d %b %Y')})"
+            for item in expired_items
+        )
+        st.error("⛔ **Excluded from recipe generation because the entered date has passed:** " + expired_labels)
+        st.caption("FridgeChef will not include these ingredients in new recipe suggestions, regardless of whether the date category is Use by or Best before.")
 
     if expiring_items:
         names = ", ".join(
@@ -1120,9 +1165,11 @@ elif page == "Recipe Generator":
     if submitted:
         if not st.session_state.inventory:
             st.warning("Please add ingredients first.")
+        elif not available_inventory:
+            st.warning("All ingredients with entered dates are expired. Update or remove their dates, or add new ingredients, before generating recipes.")
         else:
-            inventory_snapshot = list(st.session_state.inventory)
-            expiring_names = [item["name"] for item in expiring_items]
+            inventory_snapshot = list(available_inventory)
+            expiring_names = [item["name"] for item in expiring_items if item["name"] in inventory_snapshot]
             target_count = 5
             expected_use_soon = 2 if expiring_names else 0
             validation_feedback = []
@@ -1144,8 +1191,14 @@ unless the requested cuisine has a recognizable traditional dish that uses both.
 Do not force every available ingredient into every recipe. Select a coherent subset
 that naturally belongs in the dish. Keep the dish's normal culinary identity and method.
 
-STRICT INVENTORY RULE:
-Available ingredients: {inventory_snapshot}
+STRICT INVENTORY AND EXPIRY RULE:
+Available ingredients (not expired): {inventory_snapshot}
+The following ingredients have passed their entered date and are strictly forbidden:
+{expired_names}
+Never use, list, suggest, substitute, or include any expired ingredient in a recipe.
+This applies to both Use by and Best before dates in this app. If an ingredient is expired,
+it is unavailable even if it might otherwise be safe or usable.
+
 You may use only those available ingredients plus basic staples: water, salt, pepper,
 and cooking oil. Do not add soy sauce, garlic, onion, butter, cheese, herbs, sauces,
 rice, flour, or any other ingredient unless it is explicitly in the inventory.
@@ -1244,14 +1297,23 @@ Nutrition must be labelled as estimates. Do not claim guaranteed allergen safety
                         "servings": servings,
                         "other_preferences": preferences,
                         "expiring_ingredients": expiring_names,
+                        "excluded_expired_ingredients": expired_names,
                     },
                 })
                 st.session_state.recipe_history = st.session_state.recipe_history[-100:]
                 st.success("Your recipes are ready. Unavailable ingredients were filtered out and USE SOON recipes are prioritized.")
 
-    if st.session_state.recipes:
+    visible_recipes = [
+        recipe for recipe in st.session_state.recipes
+        if not recipe_uses_any_named_item(recipe, expired_names)
+    ]
+    hidden_expired_recipe_count = len(st.session_state.recipes) - len(visible_recipes)
+    if hidden_expired_recipe_count:
+        st.warning(f"{hidden_expired_recipe_count} previously generated recipe(s) were hidden because they include ingredients whose entered dates have now passed.")
+
+    if visible_recipes:
         st.markdown('<div style="height:12px"></div><div class="section-kicker">MADE FOR YOUR KITCHEN</div><div class="section-heading">Your recipe suggestions</div>', unsafe_allow_html=True)
-        for index, recipe in enumerate(st.session_state.recipes):
+        for index, recipe in enumerate(visible_recipes):
             total_time = recipe["prep_minutes"] + recipe["cook_minutes"]
             image_key = recipe["title"]
             is_use_soon = bool(recipe.get("use_soon", False))
