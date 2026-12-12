@@ -12,14 +12,14 @@ This table describes what the current code actually does. “Implemented” mean
 
 | Requested feature | Current status | Evidence / explanation |
 |---|---|---|
-| Recipes containing unavailable ingredients are rejected and regenerated | **Not implemented** | The recipe prompt asks the model to use the available inventory and returns a `missing_ingredients` field. However, the app does not validate every recipe against the inventory, reject invalid recipes, or automatically regenerate them. |
-| Recipes using ingredients expiring soon are shown first | **Not implemented** | Inventory expiry dates and expiry alerts exist. The recipe-generation prompt and recipe sorting logic do not currently use those dates. |
+| Recipes containing unavailable ingredients are rejected and regenerated | **Implemented in code; live test pending** | The app checks every listed recipe ingredient against the confirmed inventory (with a small basic-pantry-staple allowance), rejects recipes with missing ingredients, and retries generation up to three attempts. |
+| Recipes using ingredients expiring soon are shown first | **Implemented in code; live test pending** | The app detects inventory dates within the next three days, requests two priority recipes that genuinely use those ingredients, validates the priority flag, and sorts them to the top with a visible **USE SOON** label. |
 | Shopping list has a Meituan link or can be copied | **Partially implemented** | The shopping list can be edited and downloaded as a text file. There is no Meituan integration and no dedicated copy-to-clipboard control. |
 | Nutrition values are labelled as estimates | **Implemented in the interface** | Recipe details use the label “Estimated nutrition per serving”. The app also explains that nutrition values are AI estimates and are not verified database values. |
 
 ### Important interpretation
 
-The current application should not be described as automatically filtering every recipe for unavailable ingredients or prioritizing expiring ingredients. Those features need additional code and testing before they can be claimed as complete.
+The source code now contains validation and regeneration logic for unavailable ingredients and expiry-priority recipe generation. These behaviors still need to be verified in a live end-to-end test before they can be reported as successfully tested.
 
 ---
 
@@ -33,7 +33,7 @@ The following screenshots must be captured from the **real deployed application*
 | `02_photo_upload.png` | Fridge Scanner with an uploaded fridge photo visible | Fridge Scanner |
 | `03_ai_scan_result.png` | Ingredient-recognition result after pressing Identify Ingredients | Immediately after scanning |
 | `04_confirmed_inventory.png` | Corrected ingredient list and automatically suggested date categories | My Inventory |
-| `05_recipe_suggestions.png` | Generated recipe suggestions | Recipe Generator |
+| `05_recipe_suggestions.png` | Familiar menu-style recipe suggestions, with the two **USE SOON** recipes clearly marked when ingredients expire within 3 days | Recipe Generator |
 | `06_recipe_nutrition.png` | Recipe detail, cooking instructions, and “Estimated nutrition per serving” | Open one generated recipe |
 | `07_shopping_list.png` | Shopping list containing the missing ingredients from a selected recipe | Shopping List |
 | `08_history.png` | Saved recipe generation visible in My History (optional supporting evidence) | My History |
@@ -81,9 +81,9 @@ The table distinguishes source-code inspection from live execution. A feature be
 | T06 | Correct misspelled ingredient names | AI cleanup and a small offline typo fallback are present | Not yet tested with a live API response |
 | T07 | Assign a suggested Use by / Best before category | AI category recommendation and confidence field are present | Not yet tested for different food categories |
 | T08 | Save expiry dates and display expiry alerts | Date storage and expiry overview are present | Not yet tested with controlled dates |
-| T09 | Generate 3–5 recipes | Recipe-generation request and display are present | Not yet tested with a real inventory |
-| T10 | Reject and regenerate recipes containing unavailable ingredients | No post-generation validation/retry flow found | **Not implemented** |
-| T11 | Prioritize recipes using ingredients expiring soon | Expiry dates are not used by recipe-generation or sorting logic | **Not implemented** |
+| T09 | Generate 3–5 familiar, conventional menu-style recipes | Prompt instructs the model to suggest recognizable dishes and avoid random ingredient mashups | Not yet tested with a real inventory |
+| T10 | Reject and regenerate recipes containing unavailable ingredients | Python validator checks listed ingredients against inventory and retries invalid batches up to three attempts | Not yet tested with controlled inventory and deliberately invalid AI output |
+| T11 | Show two expiry-priority recipes first and mark them USE SOON | Dates within 3 days are detected; two recipes must use an expiring item, pass validation, and are sorted first | Not yet tested with controlled expiry dates |
 | T12 | Display nutrition estimates | “Estimated nutrition per serving” label is present | Label confirmed in source; live display not yet captured |
 | T13 | Add missing recipe ingredients to shopping list | Add-to-shopping-list button is present | Not yet tested |
 | T14 | Copy or open the list in Meituan | Download is available; no copy control or Meituan integration found | **Partially implemented** |
@@ -107,9 +107,9 @@ The examples below are **planned failure tests**, not confirmed failures. Run th
 ### Failure case 2 — Recipe includes an unavailable ingredient
 
 - **Input inventory:** Eggs, spinach, tomatoes, and rice. Do not include cheese or mushrooms.
-- **Expected result:** Suggested recipes should use only confirmed available ingredients, except for explicitly identified missing ingredients.
-- **Failure to look for:** A suggested recipe requires cheese or mushrooms even though they are not in the inventory, and the app does not reject or regenerate it.
-- **Result:** Pending real test. The current source has no automatic rejection/regeneration logic, so this is a known feature gap.
+- **Expected result:** A candidate recipe requiring cheese or mushrooms is rejected, and the generator retries with a replacement recipe.
+- **Failure to look for:** An invalid recipe remains in the final displayed list after the validation/retry process.
+- **Result:** Pending real test. This validates the new rejection/regeneration logic.
 - **Evidence:** `failure_02_unavailable_recipe_ingredient.png`
 
 ### Optional failure case 3 — Ambiguous expiry category
@@ -128,7 +128,7 @@ The examples below are **planned failure tests**, not confirmed failures. Run th
 2. Capture screenshots 01–07 from the deployed app.
 3. Run at least two failure tests and record their actual outcomes.
 4. Do not label a test “Passed” until the result is observed.
-5. Decide whether the two missing recipe features and the shopping-list copy/Meituan feature will be implemented before submission.
+5. Verify the new recipe validation and expiry-priority behavior in the deployed app. The shopping-list copy/Meituan feature remains a separate enhancement.
 
 ---
 
