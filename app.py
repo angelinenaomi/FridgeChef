@@ -541,6 +541,8 @@ def get_expiring_soon_items(days=3):
 def normalize_recipe_ingredient(value):
     """Remove quantities and preparation words so an ingredient can be matched to inventory."""
     text = str(value).lower().split(",")[0]
+    # Fridge scanner labels may append quantities after an em dash.
+    text = re.split(r"[—–|]", text)[0]
     text = re.sub(r"\([^)]*\)", " ", text)
     text = re.sub(
         r"^\s*(?:\d+\s*/\s*\d+|\d+(?:\.\d+)?)\s*"
@@ -639,7 +641,11 @@ def validate_recipe_batch(recipes, inventory, expiring_items, expected_use_soon=
         if missing:
             problems.append("contains ingredients not in inventory: " + ", ".join(missing))
         if flagged_use_soon:
-            if not matched_expiring:
+            if expected_use_soon == 0:
+                problems.append("is marked USE SOON but no inventory ingredients are expiring within 3 days")
+            elif use_soon_count >= expected_use_soon:
+                problems.append(f"exceeds the requested limit of {expected_use_soon} USE SOON recipes")
+            elif not matched_expiring:
                 problems.append("is marked USE SOON but does not actually use an ingredient expiring within 3 days")
             else:
                 recipe["use_soon_ingredients"] = matched_expiring
@@ -1116,7 +1122,7 @@ elif page == "Recipe Generator":
             inventory_snapshot = list(st.session_state.inventory)
             expiring_names = [item["name"] for item in expiring_items]
             target_count = 5
-            expected_use_soon = min(2, len(expiring_names))
+            expected_use_soon = 2 if expiring_names else 0
             validation_feedback = []
             final_recipes = []
             last_error = None
