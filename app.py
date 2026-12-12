@@ -556,7 +556,7 @@ def normalize_recipe_ingredient(value):
         "fresh", "frozen", "dried", "chopped", "diced", "sliced", "minced",
         "crushed", "grated", "shredded", "peeled", "cooked", "uncooked",
         "boneless", "skinless", "beaten", "optional", "finely", "roughly",
-        "breast", "thigh", "drumstick", "fillet", "steak", "ground",
+        "breast", "thigh", "drumstick", "fillet", "steak", "ground", "leaf",
         "to", "taste", "for", "garnish", "as", "needed", "divided",
     }
     aliases = {
@@ -568,13 +568,14 @@ def normalize_recipe_ingredient(value):
     }
     tokens = []
     for token in re.findall(r"[a-z]+", text):
-        if token in remove_words:
-            continue
         token = aliases.get(token, token)
         if token.endswith("ies") and len(token) > 4:
             token = token[:-3] + "y"
         elif token.endswith("s") and not token.endswith("ss") and len(token) > 3:
             token = token[:-1]
+        # Filter preparation descriptors after singularizing plurals (e.g. breasts -> breast).
+        if token in remove_words:
+            continue
         tokens.append(token)
     return set(tokens)
 
