@@ -18,6 +18,7 @@ See [PROJECT_EVIDENCE_REPORT.md](PROJECT_EVIDENCE_REPORT.md) for the current fea
 - Generate 3–5 recognizable, conventional menu-style recipes instead of arbitrary ingredient combinations.
 - Validate recipe ingredients against the saved inventory; reject invalid suggestions and retry generation up to three times.
 - Prioritize two recipes around ingredients with user-entered dates within the next three days and mark them **USE SOON**.
+- Exclude all ingredients whose entered dates are in the past from new recipe suggestions, regardless of the suggested Use by or Best before category.
 - Generate an illustrative AI food photo for an individual recipe on demand.
 - Keep a recipe generation history for later reference.
 - Save shopping lists and download them.
