@@ -556,6 +556,7 @@ def normalize_recipe_ingredient(value):
         "fresh", "frozen", "dried", "chopped", "diced", "sliced", "minced",
         "crushed", "grated", "shredded", "peeled", "cooked", "uncooked",
         "boneless", "skinless", "beaten", "optional", "finely", "roughly",
+        "breast", "thigh", "drumstick", "fillet", "steak", "ground",
         "to", "taste", "for", "garnish", "as", "needed", "divided",
     }
     aliases = {
@@ -580,7 +581,7 @@ def normalize_recipe_ingredient(value):
 
 PANTRY_STAPLE_TOKENS = {
     "salt", "pepper", "black", "white", "water", "cooking", "oil",
-    "olive", "vegetable", "neutral", "sugar",
+    "olive", "vegetable", "neutral",
 }
 
 
