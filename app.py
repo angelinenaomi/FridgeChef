@@ -554,7 +554,7 @@ def normalize_recipe_ingredient(value):
     )
     remove_words = {
         "fresh", "frozen", "dried", "chopped", "diced", "sliced", "minced",
-        "crushed", "grated", "shredded", "peeled", "cooked", "uncooked",
+        "crushed", "grated", "shredded", "peeled", "cooked", "uncooked", "extra", "virgin",
         "boneless", "skinless", "beaten", "optional", "finely", "roughly",
         "breast", "thigh", "drumstick", "fillet", "steak", "ground", "leaf",
         "to", "taste", "for", "garnish", "as", "needed", "divided",
@@ -562,8 +562,8 @@ def normalize_recipe_ingredient(value):
     aliases = {
         "tomatoes": "tomato", "potatoes": "potato", "onions": "onion",
         "eggs": "egg", "mushrooms": "mushroom", "carrots": "carrot",
-        "chilies": "chili", "chillies": "chili", "scallions": "greenonion",
-        "spring": "greenonion", "zucchini": "courgette", "aubergine": "eggplant",
+        "chilies": "chili", "chillies": "chili", "scallions": "onion",
+        "scallion": "onion", "spring": "green", "zucchini": "courgette", "aubergine": "eggplant",
         "capsicum": "bellpepper", "coriander": "cilantro",
     }
     tokens = []
