@@ -15,6 +15,9 @@ See [PROJECT_EVIDENCE_REPORT.md](PROJECT_EVIDENCE_REPORT.md) for the current fea
 - Recommend a default Use by or Best before category from the food type.
 - Save expiry dates and show reminders for items nearing or past their entered dates.
 - Generate 3–5 personalized recipes.
+- Generate 3–5 recognizable, conventional menu-style recipes instead of arbitrary ingredient combinations.
+- Validate recipe ingredients against the saved inventory; reject invalid suggestions and retry generation up to three times.
+- Prioritize two recipes around ingredients with user-entered dates within the next three days and mark them **USE SOON**.
 - Generate an illustrative AI food photo for an individual recipe on demand.
 - Keep a recipe generation history for later reference.
 - Save shopping lists and download them.
