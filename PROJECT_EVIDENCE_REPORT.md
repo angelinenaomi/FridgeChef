@@ -15,12 +15,13 @@ This table describes what the current code actually does. “Implemented” mean
 | Recipes containing unavailable ingredients are rejected and regenerated | **Implemented in code; live test pending** | The app checks every listed recipe ingredient against the confirmed inventory (with a small basic-pantry-staple allowance), rejects recipes with missing ingredients, and retries generation up to three attempts. |
 | Recipe suggestions use recognizable conventional menu dishes | **Implemented in prompt; live test pending** | The generator prompt explicitly rejects random mashups and asks for established dishes with coherent ingredient combinations. This is prompt-guided, not a separate dish-database verification. |
 | Recipes using ingredients expiring soon are shown first | **Implemented in code; live test pending** | The app detects inventory dates within the next three days, requests two priority recipes that genuinely use those ingredients, validates the priority flag, and sorts them to the top with a visible **USE SOON** label. |
+| Ingredients with dates in the past are excluded from recipes | **Implemented in code; live test pending** | Any inventory item whose entered date is before today is removed from the eligible recipe inventory, regardless of Use by or Best before type. Previously generated suggestions containing those items are hidden from the current Recipe Generator page. |
 | Shopping list has a Meituan link or can be copied | **Partially implemented** | The shopping list can be edited and downloaded as a text file. There is no Meituan integration and no dedicated copy-to-clipboard control. |
 | Nutrition values are labelled as estimates | **Implemented in the interface** | Recipe details use the label “Estimated nutrition per serving”. The app also explains that nutrition values are AI estimates and are not verified database values. |
 
 ### Important interpretation
 
-The source code now contains validation and regeneration logic for unavailable ingredients and expiry-priority recipe generation. These behaviors still need to be verified in a live end-to-end test before they can be reported as successfully tested.
+The source code now contains validation and regeneration logic for unavailable ingredients, expiry-priority recipe generation, and exclusion of ingredients with past entered dates. These behaviors still need to be verified in a live end-to-end test before they can be reported as successfully tested.
 
 ---
 
