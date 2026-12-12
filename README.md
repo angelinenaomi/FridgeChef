@@ -1,51 +1,61 @@
 # FridgeChef
 
-An AI-powered recipe and kitchen inventory application built with Python and Streamlit.
+FridgeChef is an AI-powered kitchen inventory and recipe assistant built with Python and Streamlit. It helps users track ingredients, manage date reminders, create recipes from available food, and prepare shopping lists.
 
-## Project evidence
+## Current access limitation
 
-See [PROJECT_EVIDENCE_REPORT.md](PROJECT_EVIDENCE_REPORT.md) for the current feature audit, screenshot checklist, end-to-end test procedure, test-case table, and planned failure scenarios.
+**The currently deployed web app can only be accessed when connected to a VPN with its location set to the United States (US).** Connect to a US VPN server before opening or refreshing the hosted app. Access without a US VPN, or through a VPN server in another country, may not work.
+
+This is a limitation of the current hosted deployment. It is not a requirement for running the project locally.
 
 ## Features
 
-- Create an account and sign in with a username and password.
-- Keep a personal inventory between visits.
-- Scan or upload a fridge photo and use AI to identify visible ingredients.
-- Automatically correct common ingredient spelling mistakes.
-- Recommend a default Use by or Best before category from the food type.
-- Save expiry dates and show reminders for items nearing or past their entered dates.
-- Generate 3–5 personalized recipes.
-- Generate 3–5 recognizable, conventional menu-style recipes instead of arbitrary ingredient combinations.
-- Validate recipe ingredients against the saved inventory; reject invalid suggestions and retry generation up to three times.
-- Prioritize two recipes around ingredients with user-entered dates within the next three days and mark them **USE SOON**.
-- Exclude all ingredients whose entered dates are in the past from new recipe suggestions, regardless of the suggested Use by or Best before category.
-- Generate an illustrative AI food photo for an individual recipe on demand.
-- Keep a recipe generation history for later reference.
-- Save shopping lists and download them.
+- Create an account and sign in using a username and password.
+- Save a personal food inventory between visits.
+- Scan a fridge using a camera or upload a photo; AI identifies visible ingredients.
+- Add ingredients manually.
+- Correct common ingredient spelling mistakes.
+- Get an AI-suggested **Use by** or **Best before** category based on the food type.
+- Enter dates for ingredients and see reminders for items nearing or past those dates.
+- Generate recipe suggestions based on ingredients in the inventory.
+- Prioritize recipes using ingredients whose entered dates are coming up soon, with **USE SOON** labels.
+- Exclude ingredients with dates in the past from new recipe suggestions.
+- Generate an optional AI food image for an individual recipe.
+- View recipe generation history.
+- Create, edit, save, and download a shopping list.
 
-## Required services
+## How it works
 
-- **Streamlit Community Cloud** to host the app.
-- **Supabase** for authentication and persistent PostgreSQL data.
-- **OpenAI API** for ingredient recognition, recipe generation, and optional recipe photos.
+FridgeChef uses three main services:
 
-## Important: username-only sign-in
+- **Streamlit Community Cloud** hosts the web application.
+- **Supabase** handles user authentication and persistent storage.
+- **OpenAI API** powers ingredient recognition, inventory cleanup, recipe generation, and optional recipe images.
 
-Supabase Password Auth natively accepts an email address or phone number as its login identifier. FridgeChef therefore maps each username to an internal, non-deliverable sign-in identifier ending in `@fridgechef.invalid`. Users only see and enter their username; they do not need to enter an email address.
+## Account sign-in note
 
-Because this internal identifier cannot receive mail, **email confirmation must be disabled** for this demo. Password reset by email is not available. Users must keep their passwords safe. This is a prototype convenience, not a recommended production authentication design.
+FridgeChef presents a username-and-password sign-in flow. Internally, each username is mapped to a non-deliverable identifier ending in `@fridgechef.invalid` because Supabase Password Auth requires an email address or phone number as its identifier.
 
-## One-time Supabase setup
+For this demo:
+- Keep the Supabase Email provider enabled.
+- Turn **Confirm email** off so users can sign in immediately without email verification.
+- Email-based password recovery is not available. Users should keep their passwords safe.
 
-1. Create a project at https://supabase.com/dashboard.
-2. Open **SQL Editor** in your Supabase project.
-3. Open this repository's `supabase/schema.sql`, copy its full contents, paste into a new SQL query, and run it. This creates the FridgeChef data table and a Row Level Security policy so each signed-in user can access only their own data.
-4. In **Project Settings → API Keys**, copy the **Project URL** and the **Publishable key** (starts with `sb_publishable_`). A legacy `anon` key also works if that is what your project provides. Never use a `service_role` or `sb_secret_` key in this app.
-5. In **Authentication → Sign In / Providers → Email**, keep the Email provider enabled but turn **OFF Confirm email**. This prevents verification messages from being sent and allows sign-up to return an active session.
+This is a prototype authentication approach, not a recommended design for a production service.
 
-## Streamlit Community Cloud secrets
+## Supabase setup
 
-Open the deployed app's **Manage app → Settings → Secrets** and keep your existing OpenAI key. Add:
+1. Create a project at [Supabase](https://supabase.com/dashboard).
+2. Open the project's **SQL Editor**.
+3. Open `supabase/schema.sql` from this repository, copy the full SQL script, paste it into a new query, and run it. This creates the FridgeChef data table and a Row Level Security policy.
+4. In **Project Settings → API Keys**, copy the **Project URL** and the **Publishable key** (starts with `sb_publishable_`). A legacy `anon` key is also supported if that is what your project provides.
+5. In **Authentication → Sign In / Providers → Email**, keep the Email provider enabled and turn **Confirm email** off.
+
+**Never put a Supabase `service_role` or `sb_secret_` key in the app's secrets.**
+
+## Streamlit secrets
+
+In Streamlit Community Cloud, open **Manage app → Settings → Secrets** and add your credentials:
 
 ```toml
 OPENAI_API_KEY = "your-openai-api-key"
@@ -53,35 +63,36 @@ SUPABASE_URL = "https://your-project-ref.supabase.co"
 SUPABASE_PUBLISHABLE_KEY = "sb_publishable_your-key"
 ```
 
-If your Supabase project only has the legacy anon key, use:
+If your Supabase project only provides the legacy anon key, use this setting instead of `SUPABASE_PUBLISHABLE_KEY`:
 
 ```toml
 SUPABASE_ANON_KEY = "your-supabase-anon-key"
 ```
 
-Save the secrets and reboot the Streamlit app.
+Save the secrets and reboot the app. Do not commit API keys or `.streamlit/secrets.toml` to GitHub.
 
 ## First use
 
-1. Open the deployed Streamlit app.
+1. Open the deployed FridgeChef app. Remember that the hosted version currently requires a US VPN.
 2. Select **Create account**.
 3. Choose a unique username (3–20 characters; letters, numbers, periods, underscores, and hyphens) and a password of at least 8 characters.
-4. Your account is created and you are signed in immediately; no email address or verification step is required.
-5. On future visits, select **Log in** and enter the same username and password.
+4. Your account should be created and signed in without an email verification step.
+5. On later visits, select **Log in** and use the same username and password.
 
-Your inventory, expiry dates, generated recipes, recipe history, and shopping list are saved to Supabase. Each account can access only its own row in the database, enforced by Supabase Row Level Security.
+Your inventory, entered dates, recipe text and history, and shopping list are stored in Supabase. Recipe images are kept in the current session and are not saved as permanent image files. Supabase Row Level Security is used to restrict each account to its own data.
 
 ## Run locally
 
 1. Install Python 3.10 or newer.
-2. Install dependencies:
+2. Clone or download this repository.
+3. Install the dependencies:
 
    ```bash
    pip install -r requirements.txt
    ```
 
-3. Add the environment variables above, or put them in a local `.streamlit/secrets.toml` file that is not committed to Git.
-4. Start the application:
+4. Set the environment variables shown in the **Streamlit secrets** section, or create a local `.streamlit/secrets.toml` file containing them. Keep this file out of Git.
+5. Start the app:
 
    ```bash
    streamlit run app.py
@@ -89,11 +100,18 @@ Your inventory, expiry dates, generated recipes, recipe history, and shopping li
 
 ## Notes and limitations
 
-- Username-only accounts cannot use email password recovery. A forgotten password currently means the account cannot be recovered.
-- Recipe photos are generated only when the user clicks the photo button. Image generation is billed separately according to OpenAI API usage.
-- Recipe images are held in the current session; recipe text and recipe history are saved in Supabase.
-- Nutrition values are AI estimates and are not validated against a nutrition database.
-- Users must verify allergens, food safety, ingredient freshness, and recipe suitability.
-- Expiry category is an AI recommendation based on food type. The exact wording on the product package always takes priority.
-- The tracker cannot inspect freshness or storage conditions.
-- Meituan integration is not implemented.
+- Ingredient recognition depends on photo quality and may not identify every item correctly. Review the results before saving them.
+- You must enter ingredient dates yourself. The AI suggests a **Use by** or **Best before** category; it does not determine the actual expiry date or inspect food freshness.
+- Always follow the date wording on the product packaging and use your own judgment about food safety.
+- Recipe suggestions are based on the inventory information provided. Check ingredients, allergens, and cooking instructions before preparing a dish.
+- Nutrition information is AI-estimated and is not verified against a dedicated nutrition database.
+- Optional recipe image generation uses the OpenAI API and may incur additional usage costs.
+- Email-based password reset is not available in the current username-only sign-in setup.
+- Meituan integration is not currently implemented.
+
+## Project files
+
+- `app.py` — Streamlit application.
+- `requirements.txt` — Python dependencies.
+- `supabase/schema.sql` — database table and Row Level Security setup.
+- `README.md` — project setup and usage guide.
