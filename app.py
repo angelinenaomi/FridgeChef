@@ -497,11 +497,14 @@ def recipe_schema():
             "fat_g": {"type": "number"},
             "substitutions": {"type": "array", "items": {"type": "string"}},
             "missing_ingredients": {"type": "array", "items": {"type": "string"}},
+            "use_soon": {"type": "boolean"},
+            "use_soon_ingredients": {"type": "array", "items": {"type": "string"}},
         },
         "required": [
             "title", "description", "prep_minutes", "cook_minutes", "difficulty",
             "ingredients", "instructions", "calories", "protein_g", "carbs_g",
-            "fat_g", "substitutions", "missing_ingredients",
+            "fat_g", "substitutions", "missing_ingredients", "use_soon",
+            "use_soon_ingredients",
         ],
         "additionalProperties": False,
     }
@@ -514,6 +517,147 @@ def recipe_schema():
             "additionalProperties": False,
         },
     }
+
+
+def get_expiring_soon_items(days=3):
+    """Return inventory items with a user-entered date from today through the next N days."""
+    today = date.today()
+    soon = []
+    for item in st.session_state.inventory:
+        entry = st.session_state.expiry_dates.get(item, {})
+        raw_date = entry.get("date") if isinstance(entry, dict) else entry
+        if isinstance(raw_date, str):
+            try:
+                raw_date = date.fromisoformat(raw_date)
+            except ValueError:
+                raw_date = None
+        if isinstance(raw_date, date):
+            remaining = (raw_date - today).days
+            if 0 <= remaining <= days:
+                soon.append({"name": item, "date": raw_date, "days_left": remaining})
+    return soon
+
+
+def normalize_recipe_ingredient(value):
+    """Remove quantities and preparation words so an ingredient can be matched to inventory."""
+    text = str(value).lower().split(",")[0]
+    text = re.sub(r"\([^)]*\)", " ", text)
+    text = re.sub(
+        r"^\s*(?:\d+\s*/\s*\d+|\d+(?:\.\d+)?)\s*"
+        r"(?:g|kg|mg|ml|l|oz|lb|lbs|cup|cups|tbsp|tsp|tablespoon|tablespoons|"
+        r"teaspoon|teaspoons|piece|pieces|slice|slices|clove|cloves|large|small|"
+        r"medium|handful|bunch|pinch|can|cans|pack|packs)?\s*",
+        "",
+        text,
+    )
+    remove_words = {
+        "fresh", "frozen", "dried", "chopped", "diced", "sliced", "minced",
+        "crushed", "grated", "shredded", "peeled", "cooked", "uncooked",
+        "boneless", "skinless", "beaten", "optional", "finely", "roughly",
+        "to", "taste", "for", "garnish", "as", "needed", "divided",
+    }
+    aliases = {
+        "tomatoes": "tomato", "potatoes": "potato", "onions": "onion",
+        "eggs": "egg", "mushrooms": "mushroom", "carrots": "carrot",
+        "chilies": "chili", "chillies": "chili", "scallions": "greenonion",
+        "spring": "greenonion", "zucchini": "courgette", "aubergine": "eggplant",
+        "capsicum": "bellpepper", "coriander": "cilantro",
+    }
+    tokens = []
+    for token in re.findall(r"[a-z]+", text):
+        if token in remove_words:
+            continue
+        token = aliases.get(token, token)
+        if token.endswith("ies") and len(token) > 4:
+            token = token[:-3] + "y"
+        elif token.endswith("s") and not token.endswith("ss") and len(token) > 3:
+            token = token[:-1]
+        tokens.append(token)
+    return set(tokens)
+
+
+PANTRY_STAPLE_TOKENS = {
+    "salt", "pepper", "black", "white", "water", "cooking", "oil",
+    "olive", "vegetable", "neutral", "sugar",
+}
+
+
+def recipe_missing_from_inventory(recipe, available_items):
+    """Reject recipes with ingredients that are neither in inventory nor basic pantry staples."""
+    inventory_token_sets = [
+        (item, normalize_recipe_ingredient(item))
+        for item in available_items
+        if normalize_recipe_ingredient(item)
+    ]
+    missing = []
+    for ingredient in recipe.get("ingredients", []):
+        tokens = normalize_recipe_ingredient(ingredient)
+        if not tokens:
+            continue
+        is_staple = tokens.issubset(PANTRY_STAPLE_TOKENS)
+        is_available = any(tokens.issubset(item_tokens) for _, item_tokens in inventory_token_sets)
+        # A complete inventory item may contain a more specific cut/variety than the recipe line.
+        if not (is_staple or is_available):
+            missing.append(ingredient)
+    for declared_missing in recipe.get("missing_ingredients", []):
+        if declared_missing and declared_missing not in missing:
+            missing.append(declared_missing)
+    return missing
+
+
+def recipe_uses_expiring_item(recipe, expiring_items):
+    expiring_names = [entry["name"] for entry in expiring_items]
+    declared = recipe.get("use_soon_ingredients", [])
+    matches = []
+    for item in expiring_names:
+        item_tokens = normalize_recipe_ingredient(item)
+        for line in recipe.get("ingredients", []):
+            line_tokens = normalize_recipe_ingredient(line)
+            if item_tokens and (item_tokens.issubset(line_tokens) or line_tokens.issubset(item_tokens)):
+                matches.append(item)
+                break
+    declared_match = any(
+        any(
+            normalize_recipe_ingredient(name).issubset(normalize_recipe_ingredient(item))
+            or normalize_recipe_ingredient(item).issubset(normalize_recipe_ingredient(name))
+            for item in expiring_names
+        )
+        for name in declared
+    ) if declared else False
+    return list(dict.fromkeys(matches)), declared_match
+
+
+def validate_recipe_batch(recipes, inventory, expiring_items, expected_use_soon=0):
+    valid = []
+    rejected_reasons = []
+    use_soon_count = 0
+    for recipe in recipes:
+        missing = recipe_missing_from_inventory(recipe, inventory)
+        matched_expiring, declared_expiring_match = recipe_uses_expiring_item(recipe, expiring_items)
+        flagged_use_soon = bool(recipe.get("use_soon", False))
+        problems = []
+        if missing:
+            problems.append("contains ingredients not in inventory: " + ", ".join(missing))
+        if flagged_use_soon:
+            if not matched_expiring:
+                problems.append("is marked USE SOON but does not actually use an ingredient expiring within 3 days")
+            else:
+                recipe["use_soon_ingredients"] = matched_expiring
+        elif len(valid) < expected_use_soon and len(expiring_items) > 0 and len(valid) == 0:
+            # Do not silently turn an ordinary recipe into a priority recipe.
+            pass
+        if problems:
+            rejected_reasons.append(f"{recipe.get('title', 'Untitled recipe')}: " + "; ".join(problems))
+            continue
+        if flagged_use_soon:
+            use_soon_count += 1
+        valid.append(recipe)
+
+    if expected_use_soon and use_soon_count < expected_use_soon:
+        rejected_reasons.append(
+            f"Only {use_soon_count} valid USE SOON recipes were returned; {expected_use_soon} were requested."
+        )
+    return valid, rejected_reasons, use_soon_count
 
 
 def page_header(eyebrow, title, subtitle):
@@ -921,7 +1065,8 @@ elif page == "My Inventory":
 
 
 elif page == "Recipe Generator":
-    page_header("STEP 03 · GET INSPIRED", "What shall we cook?", "Tell us what you like. FridgeChef will build practical recipe ideas around your available ingredients.")
+    page_header("STEP 03 · GET INSPIRED", "What shall we cook?", "Real dishes, familiar menus, and smart suggestions for ingredients you should use soon.")
+    expiring_items = get_expiring_soon_items(days=3)
     if st.session_state.inventory:
         st.markdown(
             '<div class="feature-tile"><div class="section-kicker">READY TO USE</div>'
@@ -932,8 +1077,18 @@ elif page == "Recipe Generator":
     else:
         st.warning("Add ingredients in Fridge Scanner or My Inventory first.")
 
+    if expiring_items:
+        names = ", ".join(
+            f"{item['name']} ({'today' if item['days_left'] == 0 else str(item['days_left']) + ' day(s) left'})"
+            for item in expiring_items
+        )
+        st.warning("🔥 **Ingredients to use soon:** " + names)
+        st.caption("Two recipe suggestions will be prioritized around these ingredients and marked USE SOON.")
+    else:
+        st.info("No ingredients are marked as expiring within the next 3 days. You will receive regular recipe suggestions.")
+
     with st.container(border=True):
-        st.markdown('<div class="section-kicker">YOUR COOKING PREFERENCES</div><div class="section-heading">Make it your own</div><div class="section-copy">These preferences help tailor the recipe suggestions.</div>', unsafe_allow_html=True)
+        st.markdown('<div class="section-kicker">YOUR COOKING PREFERENCES</div><div class="section-heading">Make it your own</div><div class="section-copy">FridgeChef focuses on recognizable dishes you would actually find on a restaurant menu or in a home cookbook.</div>', unsafe_allow_html=True)
         with st.form("recipe_preferences"):
             diet_col, cuisine_col, time_col = st.columns(3)
             diet = diet_col.selectbox(
@@ -958,31 +1113,120 @@ elif page == "Recipe Generator":
         if not st.session_state.inventory:
             st.warning("Please add ingredients first.")
         else:
-            prompt = f"""
-Create 3 to 5 practical recipes using these available ingredients:
-{st.session_state.inventory}
-Diet preference: {diet}
+            inventory_snapshot = list(st.session_state.inventory)
+            expiring_names = [item["name"] for item in expiring_items]
+            target_count = 5
+            expected_use_soon = min(2, len(expiring_names))
+            validation_feedback = []
+            final_recipes = []
+            last_error = None
+
+            base_prompt = f"""
+You are a professional recipe editor for a practical home-cooking app.
+Return exactly {target_count} recipes if possible. Every suggestion must be a REAL,
+recognizable, conventional dish that people commonly cook or order and that has a
+clear established name. Prefer familiar menu dishes such as chicken teriyaki rice bowl,
+egg fried rice, tomato and egg stir-fry, spinach omelette, chicken soup, classic tomato
+pasta, beef and broccoli, or other genuinely established dishes that fit the inventory.
+These are examples of dish styles, not recipes that must be used.
+
+Do NOT invent novelty mashups, random ingredient combinations, or menu names created
+just by joining two unrelated ingredients. Do not combine beef and egg, for example,
+unless the requested cuisine has a recognizable traditional dish that uses both.
+Do not force every available ingredient into every recipe. Select a coherent subset
+that naturally belongs in the dish. Keep the dish's normal culinary identity and method.
+
+STRICT INVENTORY RULE:
+Available ingredients: {inventory_snapshot}
+You may use only those available ingredients plus basic staples: water, salt, pepper,
+and cooking oil. Do not add soy sauce, garlic, onion, butter, cheese, herbs, sauces,
+rice, flour, or any other ingredient unless it is explicitly in the inventory.
+Every ingredient listed in a recipe must be available or one of those basic staples.
+Set missing_ingredients to an empty array for every recipe. If you cannot create a
+coherent dish from the inventory, do not invent one just to fill the list.
+
+User preferences:
+Diet: {diet}
 Allergies to avoid: {allergies or "None specified"}
-Available equipment: {equipment}
-Cuisine preference: {cuisine}
+Equipment: {equipment}
+Cuisine: {cuisine}
 Maximum cooking time: {max_time} minutes
 Servings: {servings}
 Other preferences: {preferences}
-For every recipe provide a title, short description, preparation and cooking time,
-difficulty, ingredient quantities, numbered cooking instructions, estimated calories,
-protein, carbohydrates and fat per serving, possible substitutions, and missing
-ingredients. Do not claim that a recipe is guaranteed allergen-free. Treat nutrition
-values as estimates, not verified database values. Do not assume ingredient freshness.
+
+EXPIRY PRIORITY:
+Ingredients with user-entered dates within the next 3 days: {expiring_names}
+Create exactly {expected_use_soon} priority recipe(s) first (if any). Mark these with
+use_soon=true and list the specific expiring inventory ingredients they use in
+use_soon_ingredients. The recipe must genuinely use at least one of those expiring
+ingredients as a meaningful ingredient, not just a garnish. Give these recipes normal,
+recognizable dish names and place them first in the output.
+All remaining recipes must have use_soon=false and use_soon_ingredients=[].
+If no ingredients are expiring soon, all recipes must have use_soon=false.
+
+For every recipe provide:
+- title and a short natural description
+- prep_minutes, cook_minutes, difficulty
+- ingredient quantities and numbered cooking instructions
+- estimated calories, protein_g, carbs_g, and fat_g per serving
+- practical substitutions, but do not list substitutions as ingredients in the actual dish
+- missing_ingredients (must be [])
+- use_soon boolean and use_soon_ingredients array
+
+Nutrition must be labelled as estimates. Do not claim guaranteed allergen safety.
 """
-            with st.spinner("Creating recipe ideas for you..."):
-                result, error = ask_ai(prompt, output_schema=recipe_schema())
-            if error:
-                st.error(error)
+
+            for attempt in range(3):
+                retry_prompt = base_prompt
+                if validation_feedback:
+                    retry_prompt += (
+                        "\n\nREGENERATION REQUIRED. The previous batch was rejected by the app validator. "
+                        "Fix these specific issues and return a fresh complete set of recipes:\n- "
+                        + "\n- ".join(validation_feedback)
+                    )
+                with st.spinner(
+                    "Creating familiar menu-style dishes and checking the ingredients... "
+                    f"(attempt {attempt + 1}/3)"
+                ):
+                    result, error = ask_ai(retry_prompt, output_schema=recipe_schema())
+
+                if error:
+                    last_error = error
+                    break
+
+                candidates = result.get("recipes", [])
+                valid, rejected, use_soon_count = validate_recipe_batch(
+                    candidates,
+                    inventory_snapshot,
+                    expiring_items,
+                    expected_use_soon=expected_use_soon,
+                )
+                if len(valid) >= 3 and use_soon_count >= expected_use_soon:
+                    final_recipes = valid[:target_count]
+                    # Keep USE SOON recipes at the top, then show regular recipes.
+                    final_recipes.sort(key=lambda item: not bool(item.get("use_soon", False)))
+                    break
+
+                validation_feedback = rejected or [
+                    f"Only {len(valid)} usable recipes were returned. Return at least 3, with {expected_use_soon} USE SOON recipes."
+                ]
+                final_recipes = valid
+
+            if last_error:
+                st.error("Recipe generation failed: " + last_error)
+            elif len(final_recipes) < 3 or sum(bool(r.get("use_soon")) for r in final_recipes) < expected_use_soon:
+                st.session_state.recipes = final_recipes
+                st.warning(
+                    "FridgeChef rejected recipes that used unavailable ingredients or did not meet the expiry priority. "
+                    "The AI could not produce enough valid conventional dishes after 3 attempts. "
+                    "Try adding more ingredients or changing your preferences. "
+                    + ("Rejected examples: " + "; ".join(validation_feedback[:3]) if validation_feedback else "")
+                )
             else:
-                st.session_state.recipes = result["recipes"]
+                st.session_state.recipes = final_recipes
                 st.session_state.recipe_history.append({
                     "created_at": datetime.now(timezone.utc).isoformat(),
-                    "recipes": result["recipes"],
+                    "recipes": final_recipes,
                     "preferences": {
                         "diet": diet,
                         "allergies": allergies,
@@ -991,20 +1235,27 @@ values as estimates, not verified database values. Do not assume ingredient fres
                         "max_time": max_time,
                         "servings": servings,
                         "other_preferences": preferences,
+                        "expiring_ingredients": expiring_names,
                     },
                 })
                 st.session_state.recipe_history = st.session_state.recipe_history[-100:]
-                st.success("Your recipes are ready and saved to My History.")
+                st.success("Your recipes are ready. Unavailable ingredients were filtered out and USE SOON recipes are prioritized.")
 
     if st.session_state.recipes:
         st.markdown('<div style="height:12px"></div><div class="section-kicker">MADE FOR YOUR KITCHEN</div><div class="section-heading">Your recipe suggestions</div>', unsafe_allow_html=True)
         for index, recipe in enumerate(st.session_state.recipes):
             total_time = recipe["prep_minutes"] + recipe["cook_minutes"]
             image_key = recipe["title"]
+            is_use_soon = bool(recipe.get("use_soon", False))
             with st.expander(
-                f"{index + 1}.  {recipe['title']}     ·     {total_time} min     ·     {recipe['difficulty']}",
+                f"{'🔥 USE SOON · ' if is_use_soon else ''}{index + 1}. {recipe['title']} · {total_time} min · {recipe['difficulty']}",
                 expanded=(index == 0),
             ):
+                if is_use_soon:
+                    st.error(
+                        "🔥 **USE SOON** — This recipe prioritizes: "
+                        + ", ".join(recipe.get("use_soon_ingredients", []))
+                    )
                 image_col, overview_col = st.columns([1, 1.15], gap="large")
                 with image_col:
                     if image_key in st.session_state.recipe_images:
@@ -1057,6 +1308,7 @@ values as estimates, not verified database values. Do not assume ingredient fres
                     for step_number, instruction in enumerate(recipe["instructions"], 1):
                         st.write(f"{step_number}. {instruction}")
                 st.divider()
+                st.caption("Nutrition values are estimates, not laboratory measurements.")
                 n1, n2, n3, n4 = st.columns(4)
                 n1.metric("Calories", f"{recipe['calories']} kcal")
                 n2.metric("Protein", f"{recipe['protein_g']} g")
